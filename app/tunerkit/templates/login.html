@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block title %}Sign in{% endblock %}{% block body %}
+<div class="login card"><h1>Tunerkit</h1>
+{% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+<form method="post" action="/login"><input type="hidden" name="next" value="{{ next }}">
+<label>Username</label><input name="username" autocomplete="username" required autofocus>
+<label>Password</label><input name="password" type="password" autocomplete="current-password" required>
+<p><button class="primary">Sign in</button></p></form></div>
+{% endblock %}

@@ -1,0 +1,43 @@
+{% extends "base.html" %}{% block title %}{{ ch.name }}{% endblock %}{% block body %}
+<p><a href="/channels">← Channels</a></p>
+<h1>{% if ch.logo %}<img class="logo" src="{{ ch.logo }}" alt="" referrerpolicy="no-referrer"> {% endif %}{{ ch.name }} <a class="btn" href="/watch/{{ ch.id }}">▶ Watch</a></h1>
+<div class="card"><form method="post" action="/channels/{{ ch.id }}" class="row">
+<label>Name<input name="name" value="{{ ch.name }}" required></label>
+<label>Number<input name="number" value="{{ ch.number|num }}" style="width:90px" placeholder="auto"></label>
+<label>Group<input name="group_title" value="{{ ch.group_title }}" list="groups"></label>
+<datalist id="groups">{% for g in groups %}<option value="{{ g }}">{% endfor %}</datalist>
+<label>Logo URL<input name="logo" value="{{ ch.logo }}" size="35"></label>
+<label><span><input type="checkbox" name="enabled" value="1" {{ 'checked' if ch.enabled }}> Switched on</span></label>
+<label><span><input type="checkbox" name="remux" value="1" {{ 'checked' if ch.remux }}> Always remux with ffmpeg</span></label>
+<button class="primary">Save</button></form>
+<p class="small mut">Remux only if a server can't play the stream as it is. HLS (.m3u8) streams are remuxed automatically.</p></div>
+
+<h2>Streams (tried in this order)</h2>
+<div class="card"><table><thead><tr><th>#</th><th>Stream</th><th>Source</th><th>Group</th><th>Health</th><th></th></tr></thead><tbody>
+{% for s in streams %}<tr><td>{{ loop.index }}</td><td>{{ s.name }}</td><td>{{ s.source_name }}</td><td class="small">{{ s.group_title }}</td>
+<td class="small">{% if s.fails %}<span class="bad">{{ s.fails }} fails, last {{ s.last_fail|ago }}</span>{% elif s.last_ok %}<span class="ok">played {{ s.last_ok|ago }}</span>{% else %}<span class="mut">not played yet</span>{% endif %}</td>
+<td style="white-space:nowrap">{% for a, t in [('up','↑'),('down','↓'),('split','Own channel'),('remove','Remove')] %}
+<form method="post" action="/channels/{{ ch.id }}/streams" class="inline"><input type="hidden" name="stream_id" value="{{ s.id }}"><button name="action" value="{{ a }}">{{ t }}</button></form>{% endfor %}</td></tr>
+{% else %}<tr><td colspan="6" class="bad">No streams. Add one below or this channel can't play.</td></tr>{% endfor %}
+</tbody></table>
+<form method="get" action="/channels/{{ ch.id }}" class="row" style="margin-top:12px">
+<label>Find a stream to add<input name="sq" value="{{ sq }}" placeholder="stream name"></label><button>Search</button></form>
+{% if sq %}<table class="small">{% for s in stream_hits %}<tr><td>{{ s.name }}</td><td>{{ s.source_name }}</td><td>{{ s.group_title }}</td>
+<td><form method="post" action="/channels/{{ ch.id }}/streams" class="inline"><input type="hidden" name="stream_id" value="{{ s.id }}"><button name="action" value="add">Add</button></form></td></tr>
+{% else %}<tr><td class="mut">No streams match.</td></tr>{% endfor %}</table>{% endif %}</div>
+
+<h2>Guide</h2>
+<div class="card">
+<p>{% if ch.epg_xml_id %}Using <b>{{ ch.guide_name or ch.epg_xml_id }}</b> <span class="mut">({{ ch.epg_xml_id }} from {{ ch.guide_source }})</span>{% if ch.epg_manual %} <span class="pill">by hand</span>{% else %} <span class="pill">automatic</span>{% endif %}
+{% elif ch.epg_manual %}No guide (set by hand).{% else %}<span class="warn">No guide match yet.</span>{% endif %}</p>
+{% if upcoming %}<table class="small">{% for p in upcoming %}<tr><td>{{ p.start|clock }}–{{ p.stop|clock }}</td><td>{% if p.start <= now %}<b>{{ p.title }}</b>{% else %}{{ p.title }}{% endif %}{% if p.episode %} <span class="mut">{{ p.episode }}</span>{% endif %}</td></tr>{% endfor %}</table>{% endif %}
+<div class="row" style="margin-top:8px">
+<form method="get" action="/channels/{{ ch.id }}" class="row"><label>Find a guide channel<input name="eq" value="{{ eq }}" placeholder="name or id"></label><button>Search</button></form>
+<form method="post" action="/channels/{{ ch.id }}/guide" class="inline"><button name="action" value="auto">Match automatically</button></form>
+<form method="post" action="/channels/{{ ch.id }}/guide" class="inline"><button name="action" value="none">No guide</button></form></div>
+{% if eq %}<table class="small">{% for g in guide_hits %}<tr><td>{{ g.display_name }}</td><td><code>{{ g.xml_id }}</code></td><td>{{ g.source_name }}</td>
+<td><form method="post" action="/channels/{{ ch.id }}/guide" class="inline"><input type="hidden" name="source_id" value="{{ g.source_id }}"><input type="hidden" name="xml_id" value="{{ g.xml_id }}"><button name="action" value="set">Use</button></form></td></tr>
+{% else %}<tr><td class="mut">No guide channels match.</td></tr>{% endfor %}</table>{% endif %}
+</div>
+<form method="post" action="/channels/{{ ch.id }}/delete" data-confirm="Delete this channel?"><button class="danger">Delete channel</button></form>
+{% endblock %}

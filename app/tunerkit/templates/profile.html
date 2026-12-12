@@ -1,0 +1,61 @@
+{% extends "base.html" %}{% block title %}{{ p.name }}{% endblock %}{% block body %}
+{% set m3u = base ~ '/o/' ~ p.token ~ '/playlist.m3u' %}{% set epg = base ~ '/o/' ~ p.token ~ '/epg.xml' %}{% set hdhr = base ~ '/hdhr/' ~ p.token %}
+<p><a href="/profiles">← Servers</a></p>
+<h1>{{ p.name }}</h1>
+<div class="card"><h2 style="margin-top:0">Addresses for {{ p.kind|capitalize if p.kind != 'generic' else 'your player' }}</h2>
+{% if p.kind == 'plex' %}
+<p>Plex: <b>Settings → Live TV &amp; DVR → Set up Plex DVR</b>. If Tunerkit isn't found, choose "Enter its network address manually" and paste:</p>
+<p><span class="url">{{ hdhr }}</span> <button data-copy="{{ hdhr }}">Copy</button></p>
+<p>When Plex asks for a guide, choose "Have an XMLTV guide on your server? Click here" and paste:</p>
+<p><span class="url">{{ epg }}</span> <button data-copy="{{ epg }}">Copy</button></p>
+<p class="small mut">Live TV and DVR in Plex need Plex Pass. Plex has to reach the address above, so use this machine's LAN address, not localhost.</p>
+{% elif p.kind == 'jellyfin' %}
+<p>Jellyfin: <b>Dashboard → Live TV → Tuner devices → +</b>, type <b>M3U Tuner</b>, file or URL:</p>
+<p><span class="url">{{ m3u }}</span> <button data-copy="{{ m3u }}">Copy</button></p>
+<p>Then <b>TV guide data providers → + → XMLTV</b>, file or URL:</p>
+<p><span class="url">{{ epg }}</span> <button data-copy="{{ epg }}">Copy</button></p>
+<p class="small mut">Set the tuner's "Simultaneous stream limit" to the provider's connection count.</p>
+{% elif p.kind == 'emby' %}
+<p>Emby: <b>Settings → Live TV → Add TV source → M3U Tuner</b>, URL:</p>
+<p><span class="url">{{ m3u }}</span> <button data-copy="{{ m3u }}">Copy</button></p>
+<p>Then <b>Add guide data provider → XMLTV</b>:</p>
+<p><span class="url">{{ epg }}</span> <button data-copy="{{ epg }}">Copy</button></p>
+<p class="small mut">Some Emby Live TV features (DVR) need Emby Premiere.</p>
+{% else %}
+<p>Playlist (M3U): <span class="url">{{ m3u }}</span> <button data-copy="{{ m3u }}">Copy</button></p>
+<p>Guide (XMLTV): <span class="url">{{ epg }}</span> <button data-copy="{{ epg }}">Copy</button></p>
+{% endif %}
+<details><summary class="small">All addresses</summary><p class="small">
+M3U <span class="url">{{ m3u }}</span><br>XMLTV <span class="url">{{ epg }}</span> (also <code>.xml.gz</code>)<br>HDHomeRun <span class="url">{{ hdhr }}</span></p></details>
+<p class="small mut">Anyone with these addresses can watch your channels. Keep them private.</p>
+<form method="post" action="/profiles/{{ p.id }}/token" data-confirm="Make new addresses? The current ones stop working."><button>Make new addresses</button></form>
+</div>
+
+<h2>Settings</h2>
+<form method="post" action="/profiles/{{ p.id }}" class="card">
+<div class="row">
+<label>Name<input name="name" value="{{ p.name }}"></label>
+<label>Server<select name="kind">{% for k, t in [('plex','Plex'),('jellyfin','Jellyfin'),('emby','Emby'),('generic','Player app')] %}<option value="{{ k }}" {{ 'selected' if k == p.kind }}>{{ t }}</option>{% endfor %}</select></label>
+<label>Numbering<select name="numbering"><option value="channel" {{ 'selected' if p.numbering == 'channel' }}>Use channel numbers (blanks filled in)</option><option value="sequential" {{ 'selected' if p.numbering == 'sequential' }}>Count up from the start number</option></select></label>
+<label>Start number<input name="start_number" type="number" min="1" value="{{ p.start_number }}" style="width:90px"></label>
+<label>Tuners shown to Plex<input name="tuner_count" type="number" min="1" max="32" value="{{ p.tuner_count }}" style="width:70px"></label>
+<label><span><input type="checkbox" name="dummy_epg" value="1" {{ 'checked' if p.dummy_epg }}> Placeholder guide for channels with none</span></label>
+<label><span><input type="checkbox" name="audio_aac" value="1" {{ 'checked' if p.audio_aac }}> Plex-friendly audio (convert to AAC stereo)</span></label>
+<label><span><input type="checkbox" name="in_guide" value="1" {{ 'checked' if p.in_guide }}> Show in the TV Guide</span></label>
+</div>
+<h3>Groups</h3>
+<label><input type="checkbox" name="all_groups" value="1" {{ 'checked' if p.all_groups }}> Every switched-on channel (ignore the ticks below)</label>
+<input type="hidden" name="groups_sent" value="1">
+<div class="groups small" style="margin-top:8px">{% for g in groups %}<label><input type="checkbox" name="groups" value="{{ g.group_title }}" {{ 'checked' if g.group_title in chosen }}> {{ g.group_title or '(no group)' }} <span class="mut">({{ g.n }})</span></label>{% else %}<span class="mut">Switch some channels on first.</span>{% endfor %}</div>
+<p><button class="primary">Save</button></p></form>
+
+<h2>Channels this server sees ({{ chans|length }})</h2>
+<div class="card"><table><thead><tr><th>No.</th><th>Name</th><th>Group</th><th>Guide</th><th></th></tr></thead><tbody>
+{% for ch in chans %}<tr><td>{{ ch.guide_number }}</td><td><a href="/channels/{{ ch.id }}">{{ ch.name }}</a></td><td class="small">{{ ch.group_title }}</td>
+<td class="small">{{ 'yes' if ch.epg_xml_id else ('placeholder' if p.dummy_epg else '—') }}</td>
+<td><form method="post" action="/profiles/{{ p.id }}/hide" class="inline"><input type="hidden" name="channel_id" value="{{ ch.id }}"><button name="hide" value="1">Hide here</button></form></td></tr>
+{% else %}<tr><td colspan="5" class="mut">No channels yet: switch some on in Channels (with at least one stream).</td></tr>{% endfor %}</tbody></table></div>
+{% if hidden %}<h2>Hidden from this server</h2><div class="card">{% for ch in hidden %}
+<form method="post" action="/profiles/{{ p.id }}/hide" class="inline"><input type="hidden" name="channel_id" value="{{ ch.id }}"><button name="hide" value="0">Show {{ ch.name }}</button></form>{% endfor %}</div>{% endif %}
+<form method="post" action="/profiles/{{ p.id }}/delete" data-confirm="Delete this server profile?"><button class="danger">Delete profile</button></form>
+{% endblock %}

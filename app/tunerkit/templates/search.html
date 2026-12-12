@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}Search the guide{% endblock %}{% block body %}
+<p><a href="/guide">← TV Guide</a></p>
+<h1>Search the guide</h1>
+<form method="get" action="/guide/search" class="row card"><input name="q" value="{{ q }}" placeholder="Show, film or team" autofocus size="40"><button class="primary">Search</button></form>
+{% if q and q|length < 2 %}<p class="mut">Type at least 2 letters.</p>{% elif q %}
+<div class="card"><table><thead><tr><th>When</th><th>Channel</th><th>Programme</th><th></th></tr></thead><tbody>
+{% for r in rows %}{% set live = r.event or (r.start <= now < r.stop) %}<tr><td style="white-space:nowrap">{% if r.event %}<span class="pill">event channel</span>{% else %}{{ r.start|day }} {{ r.start|clock }}{% if live %} <span class="pill on">on now</span>{% endif %}{% endif %}</td>
+<td>{{ r.number|num }} {{ r.channel_name }}</td>
+<td><a href="{{ '/watch/%d' % r.channel_id if r.event else '/guide/show?c=%d&s=%d' % (r.channel_id, r.start) }}"><b>{{ r.title }}</b></a>{% if r.episode or r.sub_title %} <span class="small mut">{{ r.episode }} {{ r.sub_title }}</span>{% endif %}</td>
+<td>{% if live %}<a href="/watch/{{ r.channel_id }}">▶ Watch</a>{% endif %}</td></tr>
+{% else %}<tr><td colspan="4" class="mut">Nothing in the next 7 days matches “{{ q }}”.</td></tr>{% endfor %}</tbody></table>
+{% if rows|length >= 150 %}<p class="small mut">Showing the first 150. Try a longer search.</p>{% endif %}</div>{% endif %}
+{% endblock %}

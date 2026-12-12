@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% block title %}{{ prog.title }}{% endblock %}{% block body %}
+<p><a href="/guide">← TV Guide</a></p>
+{% set live = prog.start <= now < prog.stop %}
+<div class="card show">
+{% if prog.icon %}<img class="show-img" src="{{ prog.icon }}" alt="" referrerpolicy="no-referrer">{% endif %}
+<h1>{{ prog.title }}</h1>
+{% if prog.sub_title or prog.episode %}<p><b>{{ prog.episode }}</b>{% if prog.sub_title %} {{ prog.sub_title }}{% endif %}</p>{% endif %}
+<p class="mut">{{ prog.start|day }} · {{ prog.start|clock }}–{{ prog.stop|clock }} · {{ ch.number|num }} {{ ch.name }}{% if prog.category %} · {{ prog.category }}{% endif %}{% if live %} · <span class="ok">on now</span>{% endif %}</p>
+{% if prog.descr %}<p>{{ prog.descr }}</p>{% endif %}
+<div class="row">
+{% if live %}<a class="btn" href="/watch/{{ ch.id }}">▶ Watch now</a>{% else %}<a class="btn" href="/watch/{{ ch.id }}">▶ Watch {{ ch.name }}</a>{% endif %}
+{% if rec_on %}
+{% if booked and booked.status in ('scheduled','recording') %}<span class="pill on">● {{ 'Recording now' if booked.status == 'recording' else 'Booked' }}</span> <a href="/recordings">Recordings</a>
+{% else %}<form method="post" action="/recordings/add" class="inline"><input type="hidden" name="channel_id" value="{{ ch.id }}"><input type="hidden" name="start" value="{{ prog.start }}"><input type="hidden" name="back_to" value="/guide/show?c={{ ch.id }}&s={{ prog.start }}"><button class="primary">● Record this</button></form>{% endif %}
+{% if rule %}<span class="pill">Every episode booked</span>{% else %}<form method="post" action="/recordings/add" class="inline"><input type="hidden" name="channel_id" value="{{ ch.id }}"><input type="hidden" name="start" value="{{ prog.start }}"><input type="hidden" name="series" value="1"><input type="hidden" name="back_to" value="/guide/show?c={{ ch.id }}&s={{ prog.start }}"><button>●● Record every episode</button></form>{% endif %}
+{% else %}<span class="small mut">Recording isn't set up yet (no recordings folder).</span>{% endif %}
+<form method="post" action="/guide/fav" class="inline"><input type="hidden" name="channel_id" value="{{ ch.id }}"><input type="hidden" name="back_to" value="/guide/show?c={{ ch.id }}&s={{ prog.start }}"><button>{{ '★ Favourite' if fav else '☆ Add channel to favourites' }}</button></form>
+</div></div>
+{% if later %}<h2>Also on {{ ch.name }}</h2><div class="card"><table>{% for l in later %}<tr><td>{{ l.start|day }} {{ l.start|clock }}</td><td><a href="/guide/show?c={{ ch.id }}&s={{ l.start }}">{{ l.episode }} {{ l.sub_title or prog.title }}</a></td></tr>{% endfor %}</table></div>{% endif %}
+{% endblock %}

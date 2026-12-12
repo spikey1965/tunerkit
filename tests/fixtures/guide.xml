@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE tv SYSTEM "xmltv.dtd">
+<tv>
+  <channel id="BBCOne.uk"><display-name>BBC One</display-name><icon src="http://img.invalid/epg-bbc1.png"/></channel>
+  <channel id="C4.uk"><display-name>Channel 4</display-name><display-name>C4</display-name></channel>
+  <channel id="ITV1.uk"><display-name>ITV 1</display-name></channel>
+  <channel id="f24"><display-name>France 24 English</display-name></channel>
+  <programme start="START1" stop="STOP1" channel="BBCOne.uk"><title>News &amp; Weather</title><desc>Headlines.</desc><category>News</category><episode-num system="xmltv_ns">0.4.0/1</episode-num></programme>
+  <programme start="START2" stop="STOP2" channel="BBCOne.uk"><title>Film</title><category>Movie</category></programme>
+  <programme start="START1" stop="STOP1" channel="C4.uk"><title>Countdown</title><sub-title>Heat 3</sub-title></programme>
+  <programme start="20000101000000 +0000" stop="20000101010000 +0000" channel="C4.uk"><title>Ancient</title></programme>
+</tv>

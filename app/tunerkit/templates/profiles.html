@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}Servers{% endblock %}{% block body %}
+<h1>Servers</h1>
+<p class="mut">One profile per media server or player. Each one gets its own private addresses and its own channel list.</p>
+<div class="card"><table><thead><tr><th>Name</th><th>For</th><th>Channels</th><th></th></tr></thead><tbody>
+{% for p in profiles %}<tr><td><a href="/profiles/{{ p.id }}"><b>{{ p.name }}</b></a></td><td>{{ p.kind|capitalize }}</td><td>{{ counts[p.id] }}</td>
+<td><a class="btn" href="/profiles/{{ p.id }}">Set up</a></td></tr>
+{% else %}<tr><td colspan="4" class="mut">No servers yet.</td></tr>{% endfor %}</tbody></table></div>
+<h2>Add a server</h2>
+<div class="card"><form method="post" action="/profiles/add" class="row">
+<label>Name<input name="name" required placeholder="Living room Plex"></label>
+<label>Server<select name="kind"><option value="plex">Plex</option><option value="jellyfin">Jellyfin</option><option value="emby">Emby</option><option value="generic">Player app (TiviMate, Kodi…)</option></select></label>
+<button class="primary">Add</button></form></div>
+{% endblock %}

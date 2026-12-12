@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% block title %}Guide data{% endblock %}{% block body %}
+<h1>Guide data (XMLTV)</h1>
+<div class="card"><table><thead><tr><th>Name</th><th>Channels</th><th>Programmes</th><th>Refreshed</th><th>Status</th><th></th></tr></thead><tbody>
+{% for e in epgs %}<tr><td><b>{{ e.name }}</b></td><td>{{ e.channel_count }}</td><td>{{ e.programme_count }}</td>
+<td>{{ e.last_refresh|ago }}{% if ('epg', e.id) in queued %} <span class="pill">queued</span>{% endif %}</td>
+<td>{% if e.last_error %}<span class="bad small">{{ e.last_error }}</span>{% elif not e.enabled %}<span class="mut">off</span>{% else %}<span class="ok">OK</span>{% endif %}</td>
+<td style="white-space:nowrap"><form method="post" action="/epg/{{ e.id }}/refresh" class="inline"><button>Refresh</button></form>
+<form method="post" action="/epg/{{ e.id }}/delete" class="inline" data-confirm="Delete {{ e.name }}?"><button class="danger">Delete</button></form></td></tr>
+<tr><td colspan="6"><details><summary class="small">Edit</summary>
+<form method="post" action="/epg/{{ e.id }}/edit" class="row" style="margin:8px 0">
+<label>Name<input name="name" value="{{ e.name }}"></label>
+<label>URL or file<input name="url" size="45" placeholder="unchanged (hidden: may hold a password)"></label>
+<label>Refresh every (hours)<input name="refresh_hours" type="number" min="0" value="{{ e.refresh_hours }}" style="width:80px"></label>
+<label><span><input type="checkbox" name="enabled" value="1" {{ 'checked' if e.enabled }}> On</span></label>
+<button>Save</button></form></details></td></tr>
+{% else %}<tr><td colspan="6" class="mut">No guide data yet.</td></tr>{% endfor %}
+</tbody></table>
+<form method="post" action="/epg/automap" style="margin-top:10px"><button>Match channels to the guide now</button>
+<span class="small mut">Done after every refresh too. It matches by tvg-id, then by name, then by a close name for switched-on channels. Channels you matched by hand are left alone.</span></form></div>
+
+<h2>Add guide data</h2>
+<div class="card"><form method="post" action="/epg/add" class="row">
+<label>Name<input name="name" required></label>
+<label>XMLTV URL or file (.xml or .xml.gz)<input name="url" size="50" required></label>
+<label>Refresh every (hours)<input name="refresh_hours" type="number" min="0" value="24" style="width:80px"></label>
+<button class="primary">Add</button></form></div>
+{% endblock %}

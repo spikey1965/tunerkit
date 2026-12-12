@@ -1,0 +1,47 @@
+{% extends "base.html" %}{% block title %}Dashboard{% endblock %}{% block body %}
+<h1>Dashboard</h1>
+{% if not stats.sources %}
+<div class="card"><h2 style="margin-top:0">Get started</h2><ol>
+<li><a href="/sources">Add a source</a>: an M3U playlist or an Xtream Codes login.</li>
+<li><a href="/epg">Add guide data</a> (XMLTV). Xtream sources can add their own guide for you.</li>
+<li><a href="/channels">Switch on the channels</a> you want, a whole group at a time if you like.</li>
+<li><a href="/profiles">Add a server</a> (Plex, Jellyfin, Emby or a player app) and copy its addresses into it.</li></ol></div>
+{% endif %}
+<div class="grid">
+<div class="stat"><b>{{ "{:,}".format(stats.enabled) }}</b><span>channels on (of {{ "{:,}".format(stats.channels) }})</span></div>
+<div class="stat"><b>{{ "{:,}".format(stats.streams) }}</b><span>streams from {{ stats.sources }} sources</span></div>
+<div class="stat"><b class="{{ 'warn' if stats.noguide }}">{{ stats.noguide }}</b><span><a href="/channels?state=noguide">on, with no guide</a></span></div>
+<div class="stat"><b class="{{ 'bad' if nostreams }}">{{ nostreams|length }}</b><span>on, with no streams</span></div>
+<div class="stat"><b>{{ sessions|length }}</b><span>playing now</span></div>
+</div>
+
+<h2>Playing now</h2>
+<div class="card"><table><thead><tr><th>Channel</th><th>From</th><th>Mode</th><th>Viewers</th><th>For</th><th>Rate</th></tr></thead>
+<tbody id="sessions">{% for s in sessions %}<tr><td>{{ s.channel }}</td><td>{{ s.source }} · {{ s.stream }}</td><td>{{ s.mode }}</td>
+<td>{{ s.viewers|join(', ') }}</td><td>{{ (s.seconds / 60)|round|int }} min</td><td>{{ s.kbps }} kbit/s</td></tr>
+{% else %}<tr><td colspan="6" class="mut">Nothing playing.</td></tr>{% endfor %}</tbody></table></div>
+
+<h2>Sources and guide data</h2>
+<div class="card"><table><thead><tr><th>Name</th><th>Type</th><th>Items</th><th>Last refresh</th><th>Status</th></tr></thead><tbody>
+{% for s in sources %}<tr><td>{{ s.name }}</td><td>{{ s.kind }}</td><td>{{ s.stream_count }} streams</td><td>{{ s.last_refresh|ago }}</td>
+<td>{% if s.last_error %}<span class="bad">{{ s.last_error }}</span>{% elif not s.enabled %}<span class="mut">off</span>{% else %}<span class="ok">OK</span>{% endif %}</td></tr>{% endfor %}
+{% for e in epgs %}<tr><td>{{ e.name }}</td><td>guide</td><td>{{ e.channel_count }} ch / {{ e.programme_count }} prog</td><td>{{ e.last_refresh|ago }}</td>
+<td>{% if e.last_error %}<span class="bad">{{ e.last_error }}</span>{% elif not e.enabled %}<span class="mut">off</span>{% else %}<span class="ok">OK</span>{% endif %}</td></tr>{% endfor %}
+{% if not sources and not epgs %}<tr><td colspan="5" class="mut">None yet.</td></tr>{% endif %}
+</tbody></table>
+{% if running %}<p class="small">Working on: {{ running[0] }} #{{ running[1] }}{% if queued > 1 %} ({{ queued - 1 }} more queued){% endif %}</p>{% endif %}
+</div>
+
+{% if nostreams %}<h2 class="bad">Switched on but no streams</h2>
+<div class="card small">These fail when played (the provider dropped them). Open one to add a replacement stream, or switch it off.<br>
+{% for ch in nostreams %}<a href="/channels/{{ ch.id }}">{{ ch.name }}</a>{% if ch.number %} ({{ ch.number|num }}){% endif %}{{ ", " if not loop.last }}{% endfor %}</div>{% endif %}
+
+{% if failing %}<h2>Streams that failed recently</h2>
+<div class="card"><table><thead><tr><th>Stream</th><th>Source</th><th>Fails in a row</th><th>Last fail</th></tr></thead><tbody>
+{% for f in failing %}<tr><td>{{ f.name }}</td><td>{{ f.source }}</td><td>{{ f.fails }}</td><td>{{ f.last_fail|ago }}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
+
+{% if job_log %}<h2>Recent jobs</h2><div class="card small"><table><tbody>
+{% for t, kind, id, ok, msg in job_log %}<tr><td>{{ t|ago }}</td><td>{{ kind }} #{{ id }}</td><td class="{{ 'ok' if ok else 'bad' }}">{{ msg }}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
+{% endblock %}

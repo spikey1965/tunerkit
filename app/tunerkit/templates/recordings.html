@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block title %}Recordings{% endblock %}{% block body %}
+<h1>Recordings</h1>
+{% if not rec_on %}<div class="card warn">Recording is switched off: no recordings folder is set up. Set <code>TK_RECORDINGS</code> to a folder your media server watches.</div>
+{% else %}<p class="small mut">Saved to <code>{{ folder }}</code>, which Plex picks up. Each recording uses one provider connection while it runs.</p>{% endif %}
+<div class="card"><table><thead><tr><th>When</th><th>Programme</th><th>Channel</th><th>Status</th><th></th></tr></thead><tbody>
+{% for r in recs %}<tr><td style="white-space:nowrap">{{ r.start|day }} {{ r.start|clock }}–{{ r.stop|clock }}</td>
+<td><b>{{ r.title }}</b>{% if r.episode or r.sub_title %} <span class="small mut">{{ r.episode }} {{ r.sub_title }}</span>{% endif %}{% if r.path %}<div class="small mut">{{ r.path }}</div>{% endif %}</td>
+<td>{{ r.channel_name }}</td>
+<td>{% if r.status == 'recording' %}<span class="bad">● recording</span>{% elif r.status == 'scheduled' %}<span class="pill on">booked</span>{% elif r.status == 'done' %}<span class="ok">done</span>{% else %}<span class="mut">{{ r.status }}</span>{% endif %}
+{% if r.bytes %}<div class="small mut">{{ (r.bytes / 1e6)|round(1) }} MB</div>{% endif %}{% if r.error %}<div class="small warn">{{ r.error }}</div>{% endif %}</td>
+<td style="white-space:nowrap">{% if r.status in ('scheduled','recording') %}<form method="post" action="/recordings/{{ r.id }}/cancel" class="inline"><button data-confirm="{{ 'Stop this recording now?' if r.status == 'recording' else 'Cancel this recording?' }}">{{ 'Stop' if r.status == 'recording' else 'Cancel' }}</button></form>
+{% else %}<form method="post" action="/recordings/{{ r.id }}/delete" class="inline"><button>Remove</button></form>{% if r.path and r.bytes %}<form method="post" action="/recordings/{{ r.id }}/delete" class="inline"><input type="hidden" name="delete_file" value="1"><button class="danger" data-confirm="Delete the recorded file too?">Delete file</button></form>{% endif %}{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="mut">Nothing recorded or booked yet. Find a show in the <a href="/guide">TV Guide</a> and click Record.</td></tr>{% endfor %}</tbody></table></div>
+<h2>Series recordings</h2>
+<div class="card"><table>{% for r in rules %}<tr><td><b>{{ r.title }}</b></td><td>{{ r.channel_name }}</td><td><form method="post" action="/recordings/rules/{{ r.id }}/delete" class="inline"><button data-confirm="Stop recording every episode? Upcoming bookings are cancelled; finished recordings are kept.">Stop series</button></form></td></tr>
+{% else %}<tr><td class="mut">None. On a show's page, click "Record every episode".</td></tr>{% endfor %}</table></div>
+{% endblock %}

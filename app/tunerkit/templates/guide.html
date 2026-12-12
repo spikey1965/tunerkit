@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% block title %}TV Guide{% endblock %}{% block main_class %}wide{% endblock %}{% block body %}
+<div class="tvg-bar">
+<h1>TV Guide</h1>
+<form method="get" action="/guide/search" class="inline tvg-search"><input name="q" placeholder="Search shows, teams…" aria-label="Search the guide"><button>Search</button></form>
+</div>
+<nav class="tabs">{% for x in tabs %}<a href="/guide?tab={{ x.id }}&t={{ start }}" class="{{ 'on' if cur == x.id|string and not g }}">{{ x.name }} <span class="mut small">{{ x.count }}</span></a>
+{% if cur == x.id|string %}{% for name in groups %}<a href="/guide?tab={{ cur }}&g={{ name|urlencode }}&t={{ start }}" class="grp{{ ' on' if g == name }}">{{ name }}</a>{% endfor %}{% endif %}{% endfor %}
+<a href="/guide?tab=fav&t={{ start }}" class="{{ 'on' if cur == 'fav' }}">★ Favourites</a></nav>
+<div class="tvg-nav">
+{% set gq = ('&g=' ~ g|urlencode) if g else '' %}<a class="btn" href="/guide?tab={{ cur }}{{ gq }}&t={{ start - step }}">◀ Earlier</a>
+<a class="btn" href="/guide?tab={{ cur }}{{ gq }}">Now</a>
+<a class="btn" href="/guide?tab={{ cur }}{{ gq }}&t={{ start + step }}">Later ▶</a>
+<b>{{ start|day }}</b>
+</div>
+{% if not rows %}<div class="card mut">{% if cur == 'fav' %}No favourites yet. Click the ☆ next to a channel to add it.{% else %}No channels on this tuner yet.{% endif %}</div>{% else %}
+<div class="tvg">
+<div class="tvg-row tvg-head"><div class="tvg-ch"></div><div class="tvg-line">{% for ts, pos in marks %}<span style="left:{{ pos }}%">{{ ts|clock }}</span>{% endfor %}</div></div>
+{% for ch, blocks in rows %}<div class="tvg-row">
+<div class="tvg-ch">
+<form method="post" action="/guide/fav" class="inline"><input type="hidden" name="channel_id" value="{{ ch.id }}"><input type="hidden" name="back_to" value="{{ here }}"><button class="star{{ ' on' if ch.id in favs }}" title="{{ 'Remove from' if ch.id in favs else 'Add to' }} favourites">{{ '★' if ch.id in favs else '☆' }}</button></form>
+<a href="/watch/{{ ch.id }}" title="Watch {{ ch.name }}"><span class="no">{{ ch.guide_number }}</span>{% if ch.logo %}<img class="logo" src="{{ ch.logo }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}<span class="nm">{{ ch.name }}</span></a>
+</div>
+<div class="tvg-line">{% if now_pos is not none %}<i class="tvg-now" style="left:{{ now_pos }}%"></i>{% endif %}
+{% for p in blocks %}{% set live = p.start <= now < p.stop %}<a class="tvg-p{{ ' live' if live }}{{ ' past' if p.stop <= now }}{{ ' rec' if (ch.id, p.start) in booked }}" style="left:{{ p.left }}%;width:{{ p.width }}%"
+ href="{{ '/watch/%d' % ch.id if live else '/guide/show?c=%d&s=%d' % (ch.id, p.start) }}" title="{{ p.title }}{% if p.sub_title %} – {{ p.sub_title }}{% endif %} ({{ p.start|clock }}–{{ p.stop|clock }}){{ ' · click to watch' if live }}"><b>{% if (ch.id, p.start) in booked %}● {% endif %}{{ p.title }}</b><small>{{ p.start|clock }}{% if p.episode %} · {{ p.episode }}{% endif %}</small></a>{% endfor %}
+{% if not blocks %}{% if ch.live_title %}<a class="tvg-p tvg-event" style="left:0;width:100%" href="/watch/{{ ch.id }}" title="{{ ch.live_title }} · click to watch"><b>{{ ch.live_title }}</b><small>Event · click to watch</small></a>{% else %}<a class="tvg-none" href="/watch/{{ ch.id }}">No listings · watch</a>{% endif %}{% endif %}
+</div></div>{% endfor %}
+</div>{% endif %}
+<p class="small mut">Click a show that's on now to watch it, or a later one to see details and record it. ● = booked to record.</p>
+{% endblock %}

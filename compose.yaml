@@ -1,0 +1,28 @@
+# Tunerkit - Docker Compose file. Change the lines marked CHANGE.
+services:
+  tunerkit:
+    image: ghcr.io/spikey1965/tunerkit:latest
+    container_name: tunerkit
+    restart: unless-stopped
+    ports:
+      - "8795:8795"
+    environment:
+      - PUID=1000                         # CHANGE: user/group that should own ./config and recordings
+      - PGID=1000
+      - TZ=Europe/London                  # CHANGE: your time zone
+      - TK_BASE_URL=http://192.168.1.10:8795   # CHANGE: this machine's LAN address. Plex/Jellyfin use it to fetch streams
+      # - TK_RECORDINGS=/recordings       # turn on recording (and add the volume below)
+      # - TK_EPG_DAYS=7                   # days of guide kept and served
+      # - TK_AUTH=off                     # only if something else (a proxy login) protects the page
+      # - TK_TRUSTED_PROXIES=172.16.0.0/12  # behind a reverse proxy: its address or range
+    volumes:
+      - ./config:/config                  # database and settings
+      # - ./recordings:/recordings        # CHANGE to a folder your media server watches
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

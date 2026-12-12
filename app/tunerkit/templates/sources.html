@@ -1,0 +1,49 @@
+{% extends "base.html" %}{% block title %}Sources{% endblock %}{% block body %}
+<h1>Sources</h1>
+<div class="card"><table><thead><tr><th>Name</th><th>Type</th><th>Streams</th><th>Connections</th><th>Refreshed</th><th>Status</th><th></th></tr></thead><tbody>
+{% for s in sources %}<tr>
+<td><b>{{ s.name }}</b></td><td>{{ s.kind }}</td><td>{{ s.stream_count }}</td>
+<td>{{ in_use[s.id] }} / {{ s.max_streams or '∞' }}</td>
+<td>{{ s.last_refresh|ago }}{% if ('source', s.id) in queued %} <span class="pill">queued</span>{% endif %}</td>
+<td>{% if s.last_error %}<span class="bad small">{{ s.last_error }}</span>{% elif not s.enabled %}<span class="mut">off</span>{% else %}<span class="ok">OK</span>{% endif %}</td>
+<td style="white-space:nowrap">{% if s.kind != 'manual' %}<form method="post" action="/sources/{{ s.id }}/refresh" class="inline"><button>Refresh</button></form>{% endif %}
+<form method="post" action="/sources/{{ s.id }}/delete" class="inline" data-confirm="Delete {{ s.name }} and all its streams?"><button class="danger">Delete</button></form></td></tr>
+<tr><td colspan="7"><details><summary class="small">Edit</summary>
+<form method="post" action="/sources/{{ s.id }}/edit" class="row" style="margin:8px 0">
+<label>Name<input name="name" value="{{ s.name }}"></label>
+{% if s.kind != 'manual' %}<label>{{ 'Server' if s.kind == 'xtream' else 'URL or file' }}<input name="url" size="40" value="{{ s.url if s.kind == 'm3u' and '://' not in s.url else '' }}" placeholder="unchanged (hidden: may hold a password)"></label>{% endif %}
+{% if s.kind == 'xtream' %}<label>Username<input name="username" value="{{ s.username }}"></label>
+<label>Password<input name="password" type="password" placeholder="unchanged"></label>{% endif %}
+<label>Max connections (0 = no limit)<input name="max_streams" type="number" min="0" value="{{ s.max_streams }}" style="width:90px"></label>
+<label>Refresh every (hours)<input name="refresh_hours" type="number" min="0" value="{{ s.refresh_hours }}" style="width:80px"></label>
+<label><span><input type="checkbox" name="enabled" value="1" {{ 'checked' if s.enabled }}> On</span></label>
+<button>Save</button></form>
+{% if s.info %}<p class="small mut">Account: {{ s.info }}</p>{% endif %}</details></td></tr>
+{% else %}<tr><td colspan="7" class="mut">No sources yet.</td></tr>{% endfor %}
+</tbody></table></div>
+
+<h2>Add a source</h2>
+<div class="card"><form method="post" action="/sources/add">
+<div class="row">
+<label>Name<input name="name" required placeholder="My provider"></label>
+<label>Type<select name="kind" id="src-kind"><option value="m3u">M3U playlist</option><option value="xtream">Xtream Codes</option></select></label>
+<label>Playlist URL, file path, or Xtream server<input name="url" size="45" required placeholder="http://192.168.1.20/lineup.m3u"></label>
+</div><div class="row" style="margin-top:8px">
+<label class="xt-only">Xtream username<input name="username" autocomplete="off"></label>
+<label class="xt-only">Xtream password<input name="password" type="password" autocomplete="new-password"></label>
+<label>Max connections (0 = no limit)<input name="max_streams" type="number" min="0" value="0" style="width:90px"></label>
+<label>Refresh every (hours)<input name="refresh_hours" type="number" min="0" value="24" style="width:80px"></label>
+<label class="xt-only"><span><input type="checkbox" name="add_guide" value="1" checked> Also add its guide</span></label>
+<button class="primary">Add</button></div></form>
+<p class="small mut">New channels start switched off. Only use sources you're allowed to use.</p></div>
+
+<h2>Add one stream by hand</h2>
+<div class="card"><form method="post" action="/streams/manual" class="row">
+<label>Channel name<input name="name" required></label><label>Stream URL<input name="url" size="45" required></label>
+<label>Group<input name="group"></label><button>Add</button></form></div>
+
+<h2>Duplicates</h2>
+<div class="card"><form method="post" action="/sources/merge" class="row">
+<label><span><input type="checkbox" name="merge" value="1" {{ 'checked' if merge }}> Merge streams with the same channel name (e.g. "UK: BBC One FHD" and "BBC One HD") into one channel, used in order as back-ups</span></label>
+<button>Save</button></form><p class="small mut">Applies to streams added from now on.</p></div>
+{% endblock %}

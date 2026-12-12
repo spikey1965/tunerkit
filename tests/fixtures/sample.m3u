@@ -1,0 +1,15 @@
+#EXTM3U x-tvg-url="http://example.invalid/guide.xml"
+#EXTINF:-1 tvg-id="BBCOne.uk" tvg-name="UK: BBC One FHD" tvg-logo="http://img.invalid/bbc1.png" group-title="UK | General, Main",UK: BBC One FHD
+http://stream.invalid/live/1.ts
+#EXTINF:-1 tvg-id="BBCOne.uk" tvg-name="UK: BBC One HD" group-title="UK | General, Main",UK: BBC One HD
+http://stream.invalid/live/2.ts
+#EXTINF:-1 tvg-id="" tvg-chno="7" group-title="UK | General, Main",UK: Channel 4 SD
+http://stream.invalid/live/3.ts
+#EXTINF:-1 tvg-id="ITV1.uk",ITV1
+#EXTGRP:Entertainment
+#EXTVLCOPT:http-user-agent=SpecialAgent/1.0
+#EXTVLCOPT:http-referrer=http://ref.invalid/
+http://stream.invalid/live/4.ts
+#EXTINF:-1 tvg-id="news.fr" group-title="FR",FR: France 24
+http://stream.invalid/live/5.m3u8
+http://stream.invalid/bare.ts

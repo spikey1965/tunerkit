@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}Watch {{ ch.name }}{% endblock %}{% block body %}
+<div class="watch-head">
+<a class="btn" href="/watch/{{ prev_id }}" title="Previous channel">◀</a>
+<h1>{% if ch.logo %}<img class="logo" src="{{ ch.logo }}" alt="" referrerpolicy="no-referrer"> {% endif %}{{ ch.number|num }} {{ ch.name }}</h1>
+<a class="btn" href="/watch/{{ next_id }}" title="Next channel">▶</a>
+<form method="get" action="/watch" class="inline" id="jump"><select name="to" id="jump-to" aria-label="Channel">
+{% for c in chans %}<option value="{{ c.id }}" {{ 'selected' if c.id == ch.id }}>{{ c.number|num }} {{ c.name }}</option>{% endfor %}
+</select></form>
+</div>
+<div class="player"><video id="player" src="/watch/{{ ch.id }}/live.mp4" controls autoplay playsinline preload="none"></video>
+<p id="player-msg" class="small mut">Starting the channel… this can take a few seconds.</p></div>
+{% if shows %}<div class="nownext">{% for s in shows %}<a href="/guide/show?c={{ ch.id }}&s={{ s.start }}" title="Details, or record it"><small>{{ 'On now' if s.start <= now else 'Next' }} · {{ s.start|clock }}–{{ s.stop|clock }}</small><b>{{ s.title }}</b></a>{% endfor %}</div>{% endif %}
+<p class="small mut">Uses one of your provider connections while it plays. Video is passed through as it is, so channels sent as HEVC (H.265) may not play in every browser.
+<a href="/channels/{{ ch.id }}">Channel settings</a></p>
+{% endblock %}

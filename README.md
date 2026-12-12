@@ -1,0 +1,107 @@
+<p align="center"><img src="assets/icon.svg" width="72" alt=""></p>
+<h1 align="center">Tunerkit</h1>
+<p align="center">Your live TV in one place: a TV guide, a browser player, recordings, and tuner feeds for Plex, Jellyfin and Emby.</p>
+
+<p align="center"><img src="assets/screenshot-guide.png" alt="Tunerkit's TV guide" width="900"></p>
+
+Tunerkit sits between your TV sources and everything that plays them. Add an HDHomeRun tuner or an M3U playlist once, choose the channels, and Tunerkit gives every app the same tidy channel list with a guide.
+
+> **Beta (0.1.0).** Tested in Docker on Debian 13 with Plex (as a tuner) and Jellyfin 12.4, and with an HDHomeRun CONNECT DUO's Freeview channel list. Please report anything that goes wrong.
+
+## What it does
+
+- A TV guide in the browser, with sections, favourites and search. Click a show that's on to watch it, or a later one to record it.
+- A browser player: flick through channels with ◀ ▶.
+- Recordings, one-off or every episode, saved to a folder your media server already watches.
+- A tuner for Plex. Plex's Live TV & DVR only accepts tuners, so Tunerkit looks like an HDHomeRun to it.
+- An M3U playlist and XMLTV guide for Jellyfin, Emby and player apps (Kodi, TiviMate, VLC).
+- A separate channel list for each server, with its own numbers and private addresses.
+- Guide matching by XMLTV ID, then by name. You can also pick a match by hand.
+- One connection per channel, shared by everyone watching it. If a channel has several streams and one dies, it moves to the next.
+- A dashboard showing what's playing, failing streams and when each source last refreshed.
+
+It isn't a source of channels. You bring your own: an HDHomeRun or other network tuner, or playlists you're allowed to use. It doesn't remove DRM.
+
+## Screenshots
+
+| Watch | Server addresses |
+|---|---|
+| <img src="assets/screenshot-watch.png" width="440" alt="Watching a channel"> | <img src="assets/screenshot-servers.png" width="440" alt="A server's tuner and guide addresses"> |
+
+The screenshots use Blender's free open movies (CC-BY) as demo channels.
+
+## Install (Docker Compose)
+
+1. Make a folder and save [compose.yaml](compose.yaml) in it.
+2. Change the lines marked `CHANGE` (time zone, this machine's address, PUID/PGID).
+3. Start it:
+
+```sh
+docker compose up -d
+```
+
+4. Open `http://<your-server>:8795` and **create the admin account straight away**. The first person to open the page sets the login.
+
+Images are built for amd64 and arm64: `ghcr.io/spikey1965/tunerkit:latest`.
+
+### Settings
+
+| Variable | Default | What it's for |
+|---|---|---|
+| `TK_BASE_URL` | from each request | The address media servers use to reach Tunerkit, e.g. `http://192.168.1.10:8795` |
+| `TK_RECORDINGS` | | Folder (inside the container) to save recordings to. Recording is off until it's set |
+| `TK_EPG_DAYS` | `7` | Days of guide kept and served |
+| `TK_EPG_DEFAULT_TZ` | `UTC` | Time zone for guide times that don't say |
+| `TK_AUTH` | `on` | `off` only if something else (a proxy login) protects the page |
+| `TK_TRUSTED_PROXIES` | | Your reverse proxy's address or range, so the real client address is logged |
+| `TK_LINGER` | `5` | Seconds a channel stays connected after the last viewer leaves (quick channel flips) |
+| `PUID` / `PGID` | `1000` | Owner of `/config` (and recordings) |
+
+## First steps
+
+1. **Sources → Add a source.** For an HDHomeRun, use its playlist: `http://<hdhomerun-ip>/lineup.m3u`. Any M3U/M3U8 URL or file works the same way.
+2. **Guide data → Add.** Any XMLTV file or URL (plain or `.gz`).
+3. **Channels:** new channels start switched off. Pick a group and press **Switch all on**, then **Number** them.
+4. **Servers → Add a server** for each app. Its page shows the exact addresses to paste.
+
+## Hooking up your apps
+
+- **Plex** (needs Plex Pass): Settings → Live TV & DVR → Set up Plex DVR → enter the tuner address by hand (`http://host:8795/hdhr/<token>`), then choose the XMLTV guide option and paste the guide address.
+- **Jellyfin:** Dashboard → Live TV → Tuner devices → M3U Tuner (playlist address). Then TV guide data providers → XMLTV (guide address).
+- **Emby:** Live TV → M3U Tuner + XMLTV guide provider. DVR needs Emby Premiere.
+- **Players** (Kodi, TiviMate, VLC): the playlist and guide addresses.
+
+Anyone with these addresses can watch your channels, so keep them private. **Make new addresses** on a server's page replaces them.
+
+## FAQ
+
+**Plex says it can't find the tuner.** Enter the address by hand, including `/hdhr/<token>`, and make sure `TK_BASE_URL` is an address Plex can reach (not `localhost`).
+
+**Channels have no guide.** Open the channel and pick its guide entry by hand, or add an XMLTV source that covers it. The Dashboard links to every switched-on channel with no guide.
+
+**A channel won't play in the browser.** Browsers can't play every video format. Channels sent as HEVC (H.265) or MPEG-2 may only play in Plex, Jellyfin or VLC. Plex and Jellyfin convert them for you.
+
+**How many people can watch at once?** As many as your source allows per channel. Everyone on the same channel shares one tuner or connection.
+
+**Can I put it on the internet?** Don't open the port directly. Use a VPN, or a reverse proxy with its own login in front.
+
+## Updating
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+Your settings, channels and guide stay in `./config`.
+
+## Development
+
+```sh
+docker run --rm -v "$PWD":/src -w /src python:3.12-alpine3.24 \
+  sh -c 'pip install -q -r requirements-dev.txt && PYTHONPATH=app python -m pytest -q tests'
+```
+
+## Licence
+
+AGPL-3.0-or-later. See [LICENSE](LICENSE).
+
+Made by [My Media Build](https://mymediabuild.uk). If it's useful to you, you can [buy me a coffee](https://buymeacoffee.com/bobgreggr).

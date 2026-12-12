@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block title %}First run{% endblock %}{% block body %}
+<div class="login card"><h1>Welcome to Tunerkit</h1>
+<p class="mut">Create the admin account. You'll use it to sign in to this page.</p>
+{% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+<form method="post" action="/setup">
+<label>Username</label><input name="username" autocomplete="username" required minlength="3" autofocus>
+<label>Password (10+ characters)</label><input name="password" type="password" autocomplete="new-password" required minlength="10">
+<label>Password again</label><input name="password2" type="password" autocomplete="new-password" required minlength="10">
+<p><button class="primary">Create account</button></p></form></div>
+{% endblock %}

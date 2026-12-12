@@ -1,0 +1,40 @@
+{% extends "base.html" %}{% block title %}Channels{% endblock %}{% block body %}
+<h1>Channels</h1>
+<form method="get" action="/channels" class="row card">
+<label>Search<input name="q" value="{{ q }}" placeholder="name"></label>
+<label>Group<select name="group"><option value="">All groups</option>
+{% for g in groups %}<option value="{{ g.group_title }}" {{ 'selected' if group and g.group_title == group }}>{{ g.group_title or '(no group)' }} ({{ g.on_n }}/{{ g.n }})</option>{% endfor %}</select></label>
+<label>Show<select name="state">{% for v, t in [('all','All'),('on','Switched on'),('off','Switched off'),('noguide','On, no guide'),('nostreams','No streams')] %}
+<option value="{{ v }}" {{ 'selected' if v == state }}>{{ t }}</option>{% endfor %}</select></label>
+<button>Filter</button></form>
+
+{% if group %}<div class="card row">
+<b>Group "{{ group or '(no group)' }}":</b>
+<form method="post" action="/channels/group" class="inline"><input type="hidden" name="group" value="{{ group }}"><input type="hidden" name="action" value="enable"><button>Switch all on</button></form>
+<form method="post" action="/channels/group" class="inline"><input type="hidden" name="group" value="{{ group }}"><input type="hidden" name="action" value="disable"><button>Switch all off</button></form>
+<form method="post" action="/channels/group" class="row"><input type="hidden" name="group" value="{{ group }}"><input type="hidden" name="action" value="number">
+<label>Number the switched-on ones from<input name="start" type="number" min="1" style="width:100px"></label><button>Number</button></form>
+</div>{% endif %}
+
+<form method="post" action="/channels/bulk">
+<div class="card"><div class="row" style="margin-bottom:8px">
+<span class="mut">{{ total }} channels</span>
+<button name="action" value="enable">Switch ticked on</button><button name="action" value="disable">Switch ticked off</button>
+<button name="action" value="delete" class="danger" data-confirm="Delete the ticked channels?">Delete ticked</button></div>
+<table><thead><tr><th><input type="checkbox" id="all"></th><th>No.</th><th></th><th>Name</th><th>Group</th><th>Streams</th><th>Guide</th><th>On</th></tr></thead><tbody>
+{% for ch in rows %}<tr>
+<td><input type="checkbox" name="ids" value="{{ ch.id }}"></td>
+<td>{{ ch.number|num }}</td>
+<td>{% if ch.logo %}<img class="logo" src="{{ ch.logo }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</td>
+<td><a href="/channels/{{ ch.id }}">{{ ch.name }}</a>{% if ch.enabled and ch.nstreams %} <a class="small" href="/watch/{{ ch.id }}" title="Watch">▶</a>{% endif %}</td><td class="small">{{ ch.group_title }}</td>
+<td class="{{ 'bad' if not ch.nstreams }}">{{ ch.nstreams }}</td>
+<td class="small">{% if ch.epg_xml_id %}{{ ch.guide_name or ch.epg_xml_id }}{% if ch.epg_manual %} <span class="pill">by hand</span>{% endif %}{% else %}<span class="mut">—</span>{% endif %}</td>
+<td>{% if ch.enabled %}<span class="pill on">on</span>{% else %}<span class="pill">off</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="8" class="mut">No channels match.</td></tr>{% endfor %}
+</tbody></table>
+{% if pages > 1 %}{% set qs = 'q=' ~ (q|urlencode) ~ '&group=' ~ (group|urlencode) ~ '&state=' ~ state %}<div class="pager">
+{% if page_no > 1 %}<a class="btn" href="/channels?{{ qs }}&page_no={{ page_no - 1 }}">← Previous</a>{% endif %}
+<span class="mut">Page {{ page_no }} of {{ pages }}</span>
+{% if page_no < pages %}<a class="btn" href="/channels?{{ qs }}&page_no={{ page_no + 1 }}">Next →</a>{% endif %}</div>{% endif %}
+</div></form>
+{% endblock %}
