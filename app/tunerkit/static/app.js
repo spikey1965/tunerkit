@@ -42,7 +42,31 @@ if (player) {
   player.addEventListener("playing", () => say(""));
   player.addEventListener("waiting", () => say("Buffering…"));
   player.addEventListener("error", () => say("This channel didn't play in the browser. Its stream may be down, or its video (often HEVC/H.265) isn't supported by this browser.", true));
-  player.play().catch(() => { player.muted = true; player.play().catch(() => say("Press play to start.")); });
+  // audio language: the browser's choice is remembered; the list appears when the channel has more than one track
+  const box = document.getElementById("audio-box"), pick = document.getElementById("audio-pick");
+  const start = q => { player.src = player.dataset.src + q; player.play().catch(() => { player.muted = true; player.play().catch(() => say("Press play to start.")); }); };
+  let saved = ""; try { saved = localStorage.getItem("tk_audio") || ""; } catch (e) { /* private mode */ }
+  start(saved ? "?lang=" + encodeURIComponent(saved) : "");
+  let asked = false;
+  player.addEventListener("playing", () => {
+    if (asked) return; asked = true;
+    setTimeout(() => fetch(player.dataset.audio, { credentials: "same-origin" }).then(r => r.json()).then(d => {
+      if (!d.tracks || d.tracks.length < 2) return;
+      pick.innerHTML = "";
+      let sel = 0;
+      d.tracks.forEach(t => { const o = document.createElement("option"); o.value = t.i; o.textContent = t.label; o.dataset.code = t.code; pick.appendChild(o); });
+      const i = d.tracks.findIndex(t => t.code && t.code === saved);
+      if (i >= 0) sel = i;
+      pick.value = String(sel);
+      box.hidden = false;
+    }).catch(() => {}), 1500);
+  });
+  if (pick) pick.addEventListener("change", () => {
+    const o = pick.options[pick.selectedIndex];
+    try { if (o.dataset.code) localStorage.setItem("tk_audio", o.dataset.code); } catch (e) { /* private mode */ }
+    say("Switching audio…");
+    start("?a=" + pick.value);
+  });
   const jump = document.getElementById("jump-to");
   if (jump) jump.addEventListener("change", () => { location.href = "/watch/" + jump.value; });
   document.addEventListener("keydown", e => {
@@ -137,3 +161,9 @@ if (wizFilter) wizFilter.addEventListener("input", () => {
   const q = wizFilter.value.trim().toLowerCase();
   document.querySelectorAll(".wiz-groups label[data-g]").forEach(l => { l.hidden = q && !l.dataset.g.includes(q); });
 });
+
+// line-ups: show the chosen country's postcode format
+document.querySelectorAll("select.country-pick").forEach(sel => sel.addEventListener("change", () => {
+  const box = sel.form && sel.form.querySelector(".postcode-pick");
+  if (box) { box.placeholder = sel.selectedOptions[0].dataset.example || "postcode"; box.value = ""; }
+}));

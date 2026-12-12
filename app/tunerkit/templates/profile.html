@@ -6,6 +6,7 @@
 <form method="post" action="/profiles/{{ p.id }}/token" data-confirm="Make new addresses? The current ones stop working."><button>Make new addresses</button></form>
 </div>
 
+{% include "_connect_server.html" %}
 <h2>Settings</h2>
 <form method="post" action="/profiles/{{ p.id }}" class="card">
 <div class="row">
@@ -16,8 +17,10 @@
 <label>Tuners shown to Plex<input name="tuner_count" type="number" min="1" max="32" value="{{ p.tuner_count }}" style="width:70px"></label>
 <label><span><input type="checkbox" name="dummy_epg" value="1" {{ 'checked' if p.dummy_epg }}> Placeholder guide for channels with none</span></label>
 <label><span><input type="checkbox" name="audio_aac" value="1" {{ 'checked' if p.audio_aac }}> Plex-friendly audio (convert to AAC stereo)</span></label>
+<label>Audio language<select name="audio_lang"><option value="">The channel's first track</option>{% for code, name, _ in languages %}<option value="{{ code }}" {{ 'selected' if p.audio_lang == code }}>{{ name }}</option>{% endfor %}</select></label>
 <label><span><input type="checkbox" name="in_guide" value="1" {{ 'checked' if p.in_guide }}> Show in the TV Guide</span></label>
 </div>
+<p class="small mut">Audio language is used with Plex-friendly audio, which keeps one track: where a channel sends several languages, this one plays (from the second time it's tuned; Tunerkit learns each channel's languages as it plays). Without it, every track is passed on, and Jellyfin, Emby and most players pick by their own language setting.</p>
 <h3>Groups</h3>
 <label><input type="checkbox" name="all_groups" value="1" {{ 'checked' if p.all_groups }}> Every switched-on channel (ignore the ticks below)</label>
 <input type="hidden" name="groups_sent" value="1">

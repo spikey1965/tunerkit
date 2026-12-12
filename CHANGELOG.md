@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.1 (beta)
+- Line-ups for every country Plex has a TV guide for (97), with each country's example postcode shown. The postcode is now optional: leave it empty and the capital's line-ups are used, which is fine for satellite and national line-ups.
+- Better matching:
+  - Germany and Italy (Das Erste, ProSieben, kabel eins, the regional "Fernsehen" channels, Rai, Mediaset and more).
+  - Names with country tags ("DE:", "| RAW", "(D)").
+  - The USA: matched by call sign as well as name; local stations by network and number ("ABC 7 New York" = WABC 7, "PIX11", "My9"), while Fox News, CBS Sports Network or PBS Kids are never taken for locals; US renames such as MSNBC → MS NOW. A New York test went from about 82 matched channels to 105–115 on Spectrum, DIRECTV, DISH, Fios and RCN.
+- Free TV guides: Quick setup and Guide data list free XMLTV guides by country (EPGShare01 for about 30 countries, including US national, local and sports; epg.pw for 11), added with one click. Any other guide address still works.
+- Audio language:
+  - Tunerkit learns each channel's audio languages as it plays (no extra provider connection).
+  - Servers with Plex-friendly audio get an Audio language setting: where a channel sends several languages, that one plays, main track before audio description.
+  - The browser player has an Audio menu on channels with more than one track. Other servers still get every track and choose by their own language setting.
+- Set Jellyfin or Emby up for me: paste the server's address and an API key, and Tunerkit adds its tuner and guide there and starts a guide refresh. Running it again updates the same tuner; after "Make new addresses" it replaces the old ones. The key is used once and not stored. Emby lists Live TV channels only with Emby Premiere.
+
 ## 0.4.0 (beta)
 - Quick setup: creating the login now signs you in and opens a five-step setup: IPTV (Xtream login or M3U link and how many connections your plan has; an Xtream login adds the provider's guide too), TV guide, channel groups to switch on, media server (Plex, Jellyfin, Emby or another player, with the exact addresses to paste), and channel numbers. Every step can be skipped. Reopen it from Settings or the empty dashboard.
 - Channel line-ups (Channels → Line-ups): Sky Q, Virgin, Freeview, Freesat, EE TV, TalkTalk and more in the UK, and the cable, satellite and antenna line-ups for a US ZIP code (also Canada, Ireland, Australia), fetched from Plex's TV guide service with your Plex address and token. Your channels are matched by name (regional names, HD/FHD tags, BBC1 or BBC One...), you check and edit the list, then renumber. Extra copies of a channel get .1, .2 after it; near matches and copies start unticked. The other channels can keep their numbers or be numbered after the line-up. One-step undo.

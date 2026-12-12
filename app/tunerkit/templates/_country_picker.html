@@ -1,0 +1,3 @@
+{% set ex = (countries|selectattr(0, 'equalto', country)|map(attribute=3)|first) or '' %}
+<label>Country<select name="country" class="country-pick">{% for code, name, key, example in countries %}<option value="{{ code }}" data-example="{{ example }}" {{ 'selected' if code == country }}>{{ name }}</option>{% endfor %}</select></label>
+<label>Postcode / ZIP <span class="small mut">(optional)</span><input name="postcode" class="postcode-pick" value="{{ postcode }}" style="width:130px" placeholder="{{ ex or 'postcode' }}"></label>

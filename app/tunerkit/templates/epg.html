@@ -19,7 +19,10 @@
 <span class="small mut">Done after every refresh too. It matches by tvg-id, then by name, then by a close name for switched-on channels. Channels you matched by hand are left alone.</span></form></div>
 
 <h2>Add guide data</h2>
-<div class="card"><form method="post" action="/epg/add" class="row">
+<div class="card"><h2 style="margin-top:0">Add a guide</h2>
+{% include "_guide_picker.html" %}
+<p class="small mut">Or add any other XMLTV address or file:</p>
+<form method="post" action="/epg/add" class="row">
 <label>Name<input name="name" required></label>
 <label>XMLTV URL or file (.xml or .xml.gz)<input name="url" size="50" required></label>
 <label>Refresh every (hours)<input name="refresh_hours" type="number" min="0" value="24" style="width:80px"></label>

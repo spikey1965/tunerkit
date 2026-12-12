@@ -288,6 +288,16 @@ def init():
         if "name_manual" not in {r[1] for r in c.execute("PRAGMA table_info(channels)")}:
             c.execute("ALTER TABLE channels ADD COLUMN name_manual INTEGER NOT NULL DEFAULT 0")
             c.commit()
+        if "old_tokens" not in cols:                     # Jellyfin/Emby set-up (0.4.13)
+            c.execute("ALTER TABLE profiles ADD COLUMN old_tokens TEXT NOT NULL DEFAULT ''")   # replaced addresses
+            c.execute("ALTER TABLE profiles ADD COLUMN media_server TEXT NOT NULL DEFAULT ''") # its address, no key
+            c.commit()
+        if "audio_lang" not in cols:                     # preferred audio language (0.4.12)
+            c.execute("ALTER TABLE profiles ADD COLUMN audio_lang TEXT NOT NULL DEFAULT ''")
+            c.commit()
+        if "audio_langs" not in {r[1] for r in c.execute("PRAGMA table_info(streams)")}:
+            c.execute("ALTER TABLE streams ADD COLUMN audio_langs TEXT NOT NULL DEFAULT ''")   # learnt from ffmpeg
+            c.commit()
         for table in ("vod_titles", "vod_episodes"):     # file sizes, for the Plex share (0.4.4)
             if "size" not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
                 c.execute(f"ALTER TABLE {table} ADD COLUMN size INTEGER")

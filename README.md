@@ -17,7 +17,10 @@ Tunerkit sits between your TV sources and everything that plays them. Add an HDH
 - An M3U playlist and XMLTV guide for Jellyfin, Emby and player apps (Kodi, TiviMate, VLC).
 - A separate channel list for each server, with its own numbers and private addresses.
 - Quick setup: after you create your login, five short steps take you through your IPTV (Xtream login or M3U link), the TV guide, which channel groups to switch on, your media server, and channel numbers. Every step can be skipped.
-- Channel numbers from real line-ups: Sky Q, Virgin, Freeview, Freesat, EE TV, TalkTalk and others in the UK; cable, satellite and antenna line-ups in the USA, Canada, Ireland and Australia. Tunerkit matches your channels by name, shows the list for you to check, then renumbers them. One-step undo. (The line-ups come from Plex's TV guide service, so this needs a Plex token; a free Plex account is enough.)
+- Channel numbers from real line-ups in 97 countries: Sky Q, Virgin, Freeview, Freesat and others in the UK; HD+, Sky and Vodafone in Germany; Sky Italia and Tivù Sat; cable, satellite and antenna line-ups in the USA and Canada; and more. Tunerkit matches your channels by name (and by call sign in North America), shows the list for you to check, then renumbers them. One-step undo. (The line-ups come from Plex's TV guide service, so this needs a Plex token; a free Plex account is enough.)
+- Free TV guides by country, added with one click (EPGShare01, epg.pw), or any XMLTV address of your own.
+- Audio language: pick the language Plex gets on channels that send several, and switch tracks in the browser player.
+- Jellyfin and Emby set themselves up: paste the server's address and an API key, and Tunerkit adds its tuner and guide there.
 - Reorder: drag channels into order, or use ▲ ▼, A to Z, or favourites first.
 - Guide matching by XMLTV ID, then by name. You can also pick a match by hand.
 - One connection per channel, shared by everyone watching it. If a channel has several streams and one dies, it moves to the next.
@@ -72,7 +75,7 @@ Most settings can be changed later on Tunerkit's **Settings** page, without a re
 After you create your login, **Quick setup** walks you through the steps below. You can reopen it any time from **Settings → Quick setup**. To do it by hand:
 
 1. **Sources → Add a source.** For an HDHomeRun, use its playlist: `http://<hdhomerun-ip>/lineup.m3u`. Any M3U/M3U8 URL or file works the same way.
-2. **Guide data → Add.** Any XMLTV file or URL (plain or `.gz`).
+2. **Guide data → Add.** Pick a free guide for your country, or any XMLTV file or URL (plain or `.gz`).
 3. **Channels:** new channels start switched off. Pick a group and press **Switch all on**. Then number them: **Channels → Line-ups** gives them Sky Q, Freeview, US cable or other numbers, and **Channels → Reorder** lets you drag them into your own order.
 4. **Servers → Add a server** for each app. Its page shows the exact addresses to paste.
 
@@ -80,7 +83,8 @@ After you create your login, **Quick setup** walks you through the steps below. 
 
 - **Plex** (needs Plex Pass): Settings → Live TV & DVR → Set up Plex DVR → enter the tuner address by hand (`http://host:8795/hdhr/<token>`), then choose the XMLTV guide option and paste the guide address.
 - **Jellyfin:** Dashboard → Live TV → Tuner devices → M3U Tuner (playlist address). Then TV guide data providers → XMLTV (guide address).
-- **Emby:** Live TV → M3U Tuner + XMLTV guide provider. DVR needs Emby Premiere.
+- **Emby:** Live TV → M3U Tuner + XMLTV guide provider. Emby lists Live TV channels only with Emby Premiere.
+- **Jellyfin or Emby, automatically:** on the server's page in Tunerkit (or Quick setup), use **Set it up for me** with the server's address and an API key (Jellyfin: Dashboard → API Keys; Emby: Settings → Advanced → API Keys). The key is used once and not stored.
 - **Players** (Kodi, TiviMate, VLC): the playlist and guide addresses.
 
 Anyone with these addresses can watch your channels, so keep them private. **Make new addresses** on a server's page replaces them.

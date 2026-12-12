@@ -7,7 +7,7 @@ import time
 
 import httpx
 
-from . import config, db
+from . import audio, config, db
 from .redact import redact
 
 log = logging.getLogger("tunerkit.proxy")
@@ -30,9 +30,77 @@ def _candidates(channel_id):
         return [dict(r) for r in c.execute(
             """SELECT s.id, s.name, s.url, s.headers, s.source_id, src.name AS source_name, src.max_streams,
                       src.enabled AS source_enabled, src.username, src.password, ch.remux, ch.name AS channel_name
+                      , s.audio_langs
                FROM channel_streams cs JOIN streams s ON s.id=cs.stream_id JOIN sources src ON src.id=s.source_id
                JOIN channels ch ON ch.id=cs.channel_id
                WHERE cs.channel_id=? ORDER BY cs.priority, s.id""", (channel_id,))]
+
+
+def browser_args(a):
+    """Per-viewer ffmpeg for the browser: shared MPEG-TS in, fragmented MP4 out, audio track `a` as AAC stereo
+    (the shared stream keeps every track and its original audio)."""
+    return [config.FFMPEG, "-hide_banner", "-nostats", "-loglevel", "level+info", "-fflags", "+genpts+discardcorrupt",
+            "-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0?", "-map", f"0:a:{int(a)}?",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000",
+            "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "1000000", "pipe:1"]
+
+
+def upstream_args(url, hdrs, hls, audio_aac, track=0):
+    """ffmpeg reading the provider: copy as is (every audio track), or for Plex-friendly audio one track as AAC.
+    HLS keeps ffmpeg's own choice of the best video and audio."""
+    args = [config.FFMPEG, "-hide_banner", "-nostats", "-loglevel", "level+info", "-nostdin"]
+    if url.lower().startswith(("http://", "https://")):
+        args += ["-user_agent", hdrs.get("user_agent") or config.USER_AGENT]
+        if hdrs.get("referrer"):
+            args += ["-headers", f"Referer: {hdrs['referrer']}\r\n"]
+        args += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10"]
+    if hls:
+        # FAST/ad-inserted playlists use segment URLs without a .ts extension; ffmpeg 7.1+ refuses them by default
+        args += ["-extension_picky", "0"]
+    args += ["-i", url]
+    if hls:
+        # HLS master playlists carry every quality: let ffmpeg pick the best video + audio, not all of them
+        args += ["-sn", "-dn"]
+    elif audio_aac:
+        args += ["-map", "0:v:0?", "-map", f"0:a:{int(track)}?"]
+    else:
+        args += ["-map", "0:v?", "-map", "0:a?"]   # keep every audio language of a single programme
+    if audio_aac:
+        # video untouched; audio to plain AAC stereo, which Plex passes through instead of re-encoding
+        args += ["-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000"]
+    else:
+        args += ["-c", "copy"]
+    return args + ["-f", "mpegts", "pipe:1"]
+
+
+class _Stderr:
+    """Reads ffmpeg's stderr (-loglevel level+info): keeps the last problems for error messages, and the
+    input description until the output starts, for the audio languages."""
+
+    def __init__(self):
+        self.err = bytearray()
+        self.info = []
+        self.tracks = None
+
+    def feed(self, line):
+        text = line.decode(errors="replace").rstrip()
+        if text.startswith(("[error]", "[fatal]", "[panic]", "[warning]")) or "] [error]" in text or "] [fatal]" in text:
+            self.err.extend((text.split("] ", 1)[-1] if text.startswith("[") else text).encode() + b"\n")
+            del self.err[:-2000]
+        elif self.tracks is None:
+            if "Output #0" in text or "Stream mapping" in text:
+                self.tracks = audio.parse_dump("\n".join(self.info))
+            elif len(self.info) < 200:
+                self.info.append(text)
+
+    def last_error(self):
+        lines = self.err.decode(errors="replace").strip().splitlines()
+        return lines[-1][:200] if lines else "no data"
+
+
+def _save_langs(stream_id, tracks):
+    with db.conn() as c:
+        c.execute("UPDATE streams SET audio_langs=? WHERE id=?", (audio.store(tracks), stream_id))
 
 
 def _mark(stream_id, ok):
@@ -44,9 +112,12 @@ def _mark(stream_id, ok):
 
 
 class Session:
-    def __init__(self, channel_id, audio_aac=False):
+    def __init__(self, channel_id, audio_aac=False, lang=""):
         self.channel_id = channel_id
         self.audio_aac = audio_aac
+        self.lang = lang                 # preferred audio language when only one track is kept
+        self.tracks = []                 # audio languages of the stream now playing (audio.parse_dump)
+        self.stream_id = None
         self.channel_name = ""
         self.clients = {}            # queue -> viewer label
         self.source_id = None
@@ -96,17 +167,18 @@ class Manager:
                 for s in self.sessions.values() if not s.done]
 
     @staticmethod
-    def _key(channel_id, audio_aac):
-        return (channel_id, bool(audio_aac))
+    def _key(channel_id, audio_aac, lang=""):
+        return (channel_id, bool(audio_aac), lang if audio_aac else "")
 
     # ------------------------------------------------------------ viewers
 
-    async def join(self, channel_id, label, audio_aac=False):
-        key = self._key(channel_id, audio_aac)
+    async def join(self, channel_id, label, audio_aac=False, lang=""):
+        lang = lang if audio_aac else ""
+        key = self._key(channel_id, audio_aac, lang)
         async with self._lock:
             s = self.sessions.get(key)
             if s is None or s.done:
-                s = Session(channel_id, audio_aac)
+                s = Session(channel_id, audio_aac, lang)
                 self.sessions[key] = s
                 s.task = asyncio.create_task(self._run(s))
             if s.linger:
@@ -134,17 +206,17 @@ class Manager:
         finally:
             self.leave(s, q)
 
-    async def browser_mp4(self, s, q):
+    async def browser_mp4(self, s, q, track=None, lang=""):
         """Start a per-viewer ffmpeg that repackages the shared MPEG-TS into fragmented MP4 for a <video> tag.
-        Returns the async generator to stream; raises NoStream if ffmpeg can't start."""
-        args = [config.FFMPEG, "-hide_banner", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt", "-f", "mpegts", "-i", "pipe:0",
-                "-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-bsf:a", "aac_adtstoasc",
-                "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
-                "-frag_duration", "1000000", "pipe:1"]
+        The session keeps every audio track; this viewer gets `track` (an index), else its language's track,
+        else the first, converted to AAC stereo. Returns the async generator to stream; raises NoStream if ffmpeg
+        can't start."""
+        a = track if track is not None and 0 <= track < 32 else audio.pick(s.tracks, lang)
+        args = browser_args(a)
         try:
             proc = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.PIPE,
                                                         stdout=asyncio.subprocess.PIPE,
-                                                        stderr=asyncio.subprocess.DEVNULL)
+                                                        stderr=asyncio.subprocess.PIPE)
         except (FileNotFoundError, PermissionError):
             self.leave(s, q)
             raise NoStream("ffmpeg is not installed")
@@ -165,8 +237,22 @@ class Manager:
                 except Exception:
                     pass
 
+        se = _Stderr()
+
+        async def drain():
+            while True:
+                line = await proc.stderr.readline()
+                if not line:
+                    return
+                se.feed(line)
+                if se.tracks is not None and se.tracks != s.tracks:
+                    s.tracks = se.tracks
+                    if s.stream_id:
+                        await asyncio.to_thread(_save_langs, s.stream_id, se.tracks)
+
         async def gen():
             w = asyncio.create_task(writer())
+            d = asyncio.create_task(drain())
             try:
                 while True:
                     data = await proc.stdout.read(CHUNK)
@@ -177,6 +263,7 @@ class Manager:
                 # no awaits here: a disconnect cancels every await in this block, so release first, reap later
                 self.leave(s, q)
                 w.cancel()
+                d.cancel()
                 if proc.returncode is None:
                     try:
                         proc.kill()
@@ -236,6 +323,7 @@ class Manager:
                             reasons.append(f"{st['source_name']}: all {st['max_streams']} connections in use")
                             continue
                     s.source_id, s.source_name, s.stream_name = st["source_id"], st["source_name"], st["name"]
+                    s.stream_id, s.tracks = st["id"], audio.load(st["audio_langs"])
                     t0 = time.time()
                     try:
                         delivered = await self._pump(s, st)
@@ -265,7 +353,7 @@ class Manager:
             s.event.set()
             for q in list(s.clients):
                 self._end(q)
-            key = self._key(s.channel_id, s.audio_aac)
+            key = self._key(s.channel_id, s.audio_aac, s.lang)
             if self.sessions.get(key) is s:
                 del self.sessions[key]
 
@@ -313,43 +401,24 @@ class Manager:
             await resp.aclose()
 
     async def _pump_ffmpeg(self, s, st, url, hdrs, hls=False):
-        args = [config.FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"]
-        if url.lower().startswith(("http://", "https://")):
-            args += ["-user_agent", hdrs.get("user_agent") or config.USER_AGENT]
-            if hdrs.get("referrer"):
-                args += ["-headers", f"Referer: {hdrs['referrer']}\r\n"]
-            args += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10"]
-        if hls:
-            # FAST/ad-inserted playlists use segment URLs without a .ts extension; ffmpeg 7.1+ refuses them by default
-            args += ["-extension_picky", "0"]
-        args += ["-i", url]
-        if hls:
-            # HLS master playlists carry every quality: let ffmpeg pick the best video + audio, not all of them
-            args += ["-sn", "-dn"]
-        elif s.audio_aac:
-            args += ["-map", "0:v:0?", "-map", "0:a:0?"]
-        else:
-            args += ["-map", "0:v?", "-map", "0:a?"]   # keep every audio language of a single programme
-        if s.audio_aac:
-            # video untouched; audio to plain AAC stereo, which Plex passes through instead of re-encoding
-            args += ["-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000"]
-        else:
-            args += ["-c", "copy"]
-        args += ["-f", "mpegts", "pipe:1"]
+        track = audio.pick(s.tracks, s.lang) if s.audio_aac and not hls else 0
+        args = upstream_args(url, hdrs, hls, s.audio_aac, track)
         try:
             proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE,
                                                         stderr=asyncio.subprocess.PIPE)
         except FileNotFoundError:
             raise _Failed("ffmpeg is not installed")
-        err = bytearray()
+        se = _Stderr()
 
         async def drain():
             while True:
                 line = await proc.stderr.readline()
                 if not line:
                     return
-                err.extend(line)
-                del err[:-2000]
+                se.feed(line)
+                if se.tracks is not None and not hls and se.tracks != s.tracks and st["id"] == s.stream_id:
+                    s.tracks = se.tracks            # used from the next tune on; this one keeps its track
+                    await asyncio.to_thread(_save_langs, st["id"], se.tracks)
 
         drainer = asyncio.create_task(drain())
         sent = 0
@@ -359,7 +428,7 @@ class Manager:
             except asyncio.TimeoutError:
                 first = b""
             if not first:
-                raise _Failed("ffmpeg: " + (err.decode(errors="replace").strip().splitlines() or ["no data"])[-1][:200])
+                raise _Failed("ffmpeg: " + se.last_error())
             s.mode = "ffmpeg+aac" if s.audio_aac else "ffmpeg"
             await asyncio.to_thread(_mark, st["id"], True)
             s.event.set()

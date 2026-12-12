@@ -7,7 +7,8 @@
 {% for c in chans %}<option value="{{ c.id }}" {{ 'selected' if c.id == ch.id }}>{{ c.number|num }} {{ c.name }}</option>{% endfor %}
 </select></form>
 </div>
-<div class="player"><video id="player" src="/watch/{{ ch.id }}/live.mp4" controls autoplay playsinline preload="none"></video>
+<div class="player"><video id="player" data-src="/watch/{{ ch.id }}/live.mp4" data-audio="/watch/{{ ch.id }}/audio" controls autoplay playsinline preload="none"></video>
+<label id="audio-box" class="small" hidden>Audio <select id="audio-pick"></select></label>
 <p id="player-msg" class="small mut">Starting the channel… this can take a few seconds.</p></div>
 {% if shows %}<div class="nownext">{% for s in shows %}<a href="/guide/show?c={{ ch.id }}&s={{ s.start }}" title="Details, or record it"><small>{{ 'On now' if s.start <= now else 'Next' }} · {{ s.start|clock }}–{{ s.stop|clock }}</small><b>{{ s.title }}</b></a>{% endfor %}</div>{% endif %}
 <p class="small mut">Uses one of your provider connections while it plays. Video is passed through as it is, so channels sent as HEVC (H.265) may not play in every browser.

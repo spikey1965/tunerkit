@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import FIX
-from tunerkit import auth, catalog, config, db, main
+from tunerkit import auth, catalog, config, db, lineups, main
 from tunerkit.proxy import manager
 
 
@@ -562,9 +562,10 @@ def _fake_plex(monkeypatch):
     def plex(req):
         p = req.url.path
         if p == "/livetv/epg/countries":
-            return httpx.Response(200, json={"MediaContainer": {"Country": [{"code": "gbr", "title": "UK", "key": "gbr/tv.plex.providers.epg.cloud/lineups"}]}})
+            return httpx.Response(200, json={"MediaContainer": {"Country": [{"code": "gbr", "title": "United Kingdom", "key": "gbr/tv.plex.providers.epg.cloud/lineups", "example": "CF31"},
+                                                                           {"code": "deu", "title": "Germany", "key": "deu/tv.plex.providers.epg.cloud/lineups", "example": "14050"}]}})
         if p.endswith("/lineups"):
-            assert req.url.params["postalCode"] == "SW1A"
+            assert req.url.params["postalCode"] in ("SW1A", "CF31")     # typed, or the country's example
             return httpx.Response(200, json={"MediaContainer": {"Lineup": [{"title": "Sky Q (6 channels)", "uuid": "lineup://x/abc#Sky"}]}})
         if p == "/livetv/epg/lineupchannels":
             return httpx.Response(200, json=PLEX_LINEUP)
@@ -578,6 +579,7 @@ def _fake_plex(monkeypatch):
 
 def test_lineups_match_apply_undo(client, monkeypatch):
     _fake_plex(monkeypatch)
+    lineups._countries.update(at=0, list=[])
     with db.conn() as c:
         c.execute("UPDATE channels SET enabled=0")
         for n, (name, num) in enumerate([("BBC One", 1), ("UK: BBC One FHD", 2), ("ITV1", 3), ("Channel 4", 4),
@@ -587,6 +589,9 @@ def test_lineups_match_apply_undo(client, monkeypatch):
     assert r.status_code == 200 and 'value="SW1A"' in r.text           # postcode from Plex's DVR
     r = client.get("/channels/lineups?find=1&country=gbr&postcode=SW1A")
     assert "Sky Q (6 channels)" in r.text
+    assert 'value="deu" data-example="14050"' in r.text and 'value="gbr" data-example="CF31" selected' in r.text
+    r = client.get("/channels/lineups?find=1&country=gbr&postcode=")             # postcode is optional
+    assert "Sky Q (6 channels)" in r.text and "No postcode typed" in r.text and "CF31" in r.text
     r = client.post("/channels/lineups/get", data={"uri": "lineup://x/abc#Sky", "title": "Sky Q (6 channels)", "country": "gbr"})
     assert "Saved Sky Q" in r.text
     with db.conn() as c:
@@ -616,7 +621,9 @@ def test_lineups_match_apply_undo(client, monkeypatch):
 
 
 def test_lineups_need_plex(client):
-    assert "Add Plex" in client.get("/channels/lineups").text
+    lineups._countries.update(at=0, list=[])
+    r = client.get("/channels/lineups")
+    assert "Add Plex" in r.text and 'value="ita"' in r.text           # short country list without Plex
     r = client.get("/channels/lineups?find=1&country=gbr&postcode=X")
     assert "Settings page first" in r.text
 
@@ -649,6 +656,7 @@ def test_quick_setup(data, guide_file, monkeypatch):
         with db.conn() as c:
             assert c.execute("SELECT COUNT(*) FROM channels WHERE enabled=1 AND group_title!=?", (group,)).fetchone()[0] == 0
         _fake_plex(monkeypatch)
+        lineups._countries.update(at=0, list=[])
         db.set_setting("plex_token", "")
         r = cl.post("/start/server", data={"kind": "plex", "name": "", "plex_url": "plex.invalid:32400", "plex_token": "tok"})
         assert "/hdhr/" in r.text and "Set up Plex DVR" in r.text
@@ -661,3 +669,139 @@ def test_quick_setup(data, guide_file, monkeypatch):
         r = cl.post("/start/lineup", data={"pick": "0", "uri_0": "lineup://x/abc#Sky", "title_0": "Sky Q (6 channels)",
                                            "country": "gbr", "pid": str(pid["id"])})
         assert "Saved Sky Q" in r.text and f"scope=p%3A{pid['id']}" in str(r.url)
+
+
+def test_free_guides(client):
+    from tunerkit import guides
+    url = guides.GUIDES[0][1][0][1]
+    r = client.get("/epg")
+    assert f'value="{url}"' in r.text and "EPGShare01" in r.text
+    r = client.post("/epg/add-free", data={"url": url})
+    assert "Guide added" in r.text
+    assert "already added" in client.post("/epg/add-free", data={"url": url}).text
+    assert client.post("/epg/add-free", data={"url": "http://evil.example/x.xml"}).status_code == 400
+    with db.conn() as c:
+        assert c.execute("SELECT name FROM epg_sources WHERE url=?", (url,)).fetchone()[0] == "United Kingdom: EPGShare01"
+    assert f'value="{url}"' in client.get("/start?step=2").text
+
+
+def test_audio_languages():
+    from tunerkit import audio, proxy
+    dump = """[info] Input #0, mpegts, from 'pipe:0':
+[info]   Stream #0:0[0x100]: Video: h264 (High) ([27][0][0][0] / 0x001B), yuv420p, 1920x1080, 25 fps
+[info]   Stream #0:1[0x101](eng): Audio: mp2 ([3][0][0][0] / 0x0003), 48000 Hz, stereo, fltp, 192 kb/s
+[info]   Stream #0:2[0x102](eng): Audio: mp2, 48000 Hz, stereo, fltp, 64 kb/s (visual impaired) (descriptions)
+[info]   Stream #0:3[0x103](ger): Audio: ac3, 48000 Hz, 5.1(side), fltp, 384 kb/s
+[info]   Stream #0:4[0x104]: Audio: aac (LC), 48000 Hz, stereo, fltp
+[info]   Stream #0:5[0x105](eng): Subtitle: dvb_teletext"""
+    tracks = audio.parse_dump(dump)
+    assert tracks == ["eng", "eng-ad", "deu", ""]
+    assert audio.pick(tracks, "deu") == 2 and audio.pick(tracks, "eng") == 0 and audio.pick(tracks, "ita") == 0
+    assert audio.pick(["eng-ad", "fra"], "eng") == 0 and audio.pick([], "deu") == 0
+    assert audio.label("eng-ad", 1) == "English (audio description)" and audio.label("", 3) == "Track 4"
+    se = proxy._Stderr()
+    for line in dump.splitlines() + ["[info] Output #0, mpegts, to 'pipe:1':", "[tcp @ 0x1] [error] Connection refused"]:
+        se.feed(line.encode())
+    assert se.tracks == tracks and se.last_error() == "[error] Connection refused"
+    args = proxy.upstream_args("http://x/1.ts", {}, False, True, 2)
+    assert args[args.index("-map") + 3] == "0:a:2?" and "aac" in args
+    assert "0:a?" in proxy.upstream_args("http://x/1.ts", {}, False, False, 2)
+    assert "-map" not in proxy.upstream_args("http://x/1.m3u8", {}, True, True, 2)
+    b = proxy.browser_args(3)
+    assert "0:a:3?" in b and b[b.index("-c:a") + 1] == "aac"
+
+
+def test_audio_language_setting(client):
+    from tunerkit import proxy
+    with db.conn() as c:
+        pid = c.execute("INSERT INTO profiles(name, kind, token, device_id, audio_aac) VALUES('P','plex','tok','AB12',1)").lastrowid
+    r = client.get(f"/profiles/{pid}")
+    assert 'name="audio_lang"' in r.text and "Deutsch" in r.text
+    client.post(f"/profiles/{pid}", data={"name": "P", "kind": "plex", "audio_aac": "1", "audio_lang": "deu"})
+    client.post(f"/profiles/{pid}", data={"name": "P", "kind": "plex", "audio_aac": "1", "audio_lang": "deu"})
+    with db.conn() as c:
+        assert c.execute("SELECT audio_lang FROM profiles WHERE id=?", (pid,)).fetchone()[0] == "deu"
+    client.post(f"/profiles/{pid}", data={"name": "P", "kind": "plex", "audio_lang": "xx<script>"})
+    with db.conn() as c:
+        assert c.execute("SELECT audio_lang FROM profiles WHERE id=?", (pid,)).fetchone()[0] == ""
+    assert proxy.Manager._key(5, False, "deu") == (5, False, "") and proxy.Manager._key(5, True, "deu") == (5, True, "deu")
+    assert client.get("/watch/999/audio").json() == {"tracks": []}
+
+
+def _fake_media_server(monkeypatch, kind):
+    import json as _json
+    import httpx
+    from tunerkit import mediaservers
+    state = {"TunerHosts": [], "ListingProviders": [], "ran": 0, "n": 0}
+    prefix = "/emby" if kind == "emby" else ""
+
+    def handler(req):
+        ok_auth = (req.headers.get("authorization") == 'MediaBrowser Token="goodkey"') if kind == "jellyfin" \
+            else req.headers.get("x-emby-token") == "goodkey"
+        if not ok_auth:
+            return httpx.Response(401)
+        path = req.url.path.removeprefix(prefix)
+        if path == "/System/Info":
+            return httpx.Response(200, json={"Version": "1"})
+        if path == "/System/Configuration/livetv":
+            return httpx.Response(200, json={"TunerHosts": state["TunerHosts"], "ListingProviders": state["ListingProviders"]})
+        if path == "/LiveTv/TunerHosts" and req.method == "POST":
+            body = _json.loads(req.content)
+            if body.get("Id"):
+                state["TunerHosts"] = [body if t["Id"] == body["Id"] else t for t in state["TunerHosts"]]
+            else:
+                state["n"] += 1
+                body["Id"] = f"t{state['n']}"
+                state["TunerHosts"].append(body)
+            return httpx.Response(200, json=body)
+        if path == "/LiveTv/ListingProviders" and req.method == "POST":
+            body = _json.loads(req.content)
+            state["n"] += 1
+            body["Id"] = f"l{state['n']}"
+            state["ListingProviders"].append(body)
+            return httpx.Response(200, json=body)
+        if req.method == "DELETE":
+            i = req.url.params.get("id") or req.url.params.get("Id")
+            key = "TunerHosts" if "Tuner" in path else "ListingProviders"
+            state[key] = [x for x in state[key] if x["Id"] != i]
+            return httpx.Response(204)
+        if path == "/ScheduledTasks":
+            return httpx.Response(200, json=[{"Id": "abc", "Key": "RefreshGuide"}])
+        if path == "/ScheduledTasks/Running/abc":
+            state["ran"] += 1
+            return httpx.Response(204)
+        return httpx.Response(404)
+
+    real = httpx.Client
+    monkeypatch.setattr(mediaservers.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    return state
+
+
+@pytest.mark.parametrize("kind", ["jellyfin", "emby"])
+def test_media_server_setup(client, monkeypatch, kind):
+    state = _fake_media_server(monkeypatch, kind)
+    with db.conn() as c:
+        pid = c.execute("INSERT INTO profiles(name, kind, token, device_id, tuner_count) VALUES('J',?,'tok1','CD34',3)", (kind,)).lastrowid
+    r = client.get(f"/profiles/{pid}")
+    assert 'action="/profiles/%d/connect"' % pid in r.text and "API key" in r.text
+    form = {"server": "jf.local:8096", "key": "goodkey", "tk_base": "http://tk.local:8795"}
+    r = client.post(f"/profiles/{pid}/connect", data=form)
+    assert "is set up: added the tuner, added the guide, started a guide refresh" in r.text
+    assert [t["Url"] for t in state["TunerHosts"]] == ["http://tk.local:8795/o/tok1/playlist.m3u"]
+    assert state["TunerHosts"][0]["TunerCount"] == 3
+    assert [p["Path"] for p in state["ListingProviders"]] == ["http://tk.local:8795/o/tok1/epg.xml"]
+    client.post(f"/profiles/{pid}/connect", data=form)                 # again: nothing doubled
+    assert len(state["TunerHosts"]) == 1 and len(state["ListingProviders"]) == 1
+    client.post(f"/profiles/{pid}/token")                              # new addresses: the old ones are swapped out
+    r = client.post(f"/profiles/{pid}/connect", data=form)
+    assert "removed the old tuner" in r.text
+    assert len(state["TunerHosts"]) == 1 and "/o/tok1/" not in state["TunerHosts"][0]["Url"]
+    assert len(state["ListingProviders"]) == 1 and "/o/tok1/" not in state["ListingProviders"][0]["Path"]
+    r = client.post(f"/profiles/{pid}/connect", data={**form, "key": "badkey"})
+    assert "refused the API key" in r.text and "badkey" not in r.text
+    with db.conn() as c:
+        row = c.execute("SELECT media_server FROM profiles WHERE id=?", (pid,)).fetchone()
+        assert row[0] == "http://jf.local:8096"
+        assert "goodkey" not in str([tuple(x) for x in c.execute("SELECT * FROM profiles")]) and "goodkey" not in str(
+            [tuple(x) for x in c.execute("SELECT * FROM settings")])
+    assert state["ran"] == 3

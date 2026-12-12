@@ -20,7 +20,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import auth, catalog, config, db, downloads, lineups, outputs, recorder, tvguide, vod
+from . import audio, auth, catalog, config, db, downloads, guides, lineups, mediaservers, outputs, recorder, tvguide, vod
 from .parsers import xtream
 from .proxy import NoStream, manager
 from .redact import redact
@@ -305,6 +305,7 @@ def start_page(request: Request, step: int = 1, country: str = "", postcode: str
             ctx["n_channels"] = c.execute("SELECT COUNT(*) FROM channels").fetchone()[0]
         if step == 2:
             ctx["guides"] = c.execute("SELECT * FROM epg_sources ORDER BY id").fetchall()
+            ctx.update(guide_list=guides.GUIDES, guide_action="/start/guide")
             ctx["epg_busy"] = any(k == "epg" for k, _ in queued) or (running.get("job") or ("",))[0] == "epg"
         if step == 3:
             ctx["groups"] = c.execute("""SELECT coalesce(group_title,'') AS g, COUNT(*) AS n, SUM(enabled) AS on_n,
@@ -325,14 +326,16 @@ def start_page(request: Request, step: int = 1, country: str = "", postcode: str
             country, pc = lineups.plex_dvr_area()
             postcode = postcode or pc
         ctx["found"], ctx["err"] = [], ""
-        if postcode.strip():
+        if postcode.strip() or "country" in request.query_params:   # "Find line-ups" pressed; no postcode = the country's example
             try:
                 ctx["found"] = lineups.find(country or "gbr", postcode)
                 if not ctx["found"]:
                     ctx["err"] = "Plex has no line-ups for that country and postcode."
             except Exception as e:                  # noqa: BLE001
                 ctx["err"] = str(e) if isinstance(e, ValueError) else f"Couldn't reach Plex ({type(e).__name__})."
-    ctx.update(country=country or "gbr", postcode=postcode)
+            ctx["used_example"] = "" if postcode.strip() else lineups.example_postcode(country or "gbr")
+    ctx.update(country=country or "gbr", postcode=postcode,
+               countries=lineups.country_choices() if step == 5 else [])
     return page(request, "start.html", **ctx)
 
 
@@ -372,7 +375,10 @@ def start_guide(url: str = Form("")):
     if not url.strip():
         return back("/start?step=2", "Paste the guide (XMLTV) link, or press Skip.")
     with db.conn() as c:
-        eid = c.execute("INSERT INTO epg_sources(name, url, refresh_hours) VALUES('TV guide',?,24)", (url.strip(),)).lastrowid
+        if c.execute("SELECT 1 FROM epg_sources WHERE url=?", (url.strip(),)).fetchone():
+            return back("/start?step=2", "That guide is already added.")
+        eid = c.execute("INSERT INTO epg_sources(name, url, refresh_hours) VALUES(?,?,24)",
+                        (guides.name_for(url.strip()), url.strip())).lastrowid
     enqueue("epg", eid)
     enqueue("automap", 0)
     return back("/start?step=2", "Guide added. Loading it in the background.")
@@ -758,7 +764,7 @@ def stream_manual(name: str = Form(...), url: str = Form(...), group: str = Form
 def epg_page(request: Request):
     with db.conn() as c:
         rows = c.execute("SELECT * FROM epg_sources ORDER BY name").fetchall()
-    return page(request, "epg.html", epgs=rows, queued=queued)
+    return page(request, "epg.html", epgs=rows, queued=queued, guide_list=guides.GUIDES, guide_action="/epg/add-free")
 
 
 @app.post("/epg/add")
@@ -770,6 +776,19 @@ def epg_add(name: str = Form(...), url: str = Form(...), refresh_hours: str = Fo
                         (name.strip() or "Guide", url.strip(), _int(refresh_hours, 24, 0, 720))).lastrowid
     enqueue("epg", eid)
     return back("/epg", "Guide added. Loading it in the background.")
+
+
+@app.post("/epg/add-free")
+def epg_add_free(url: str = Form(...)):
+    if url not in guides.KNOWN:
+        raise HTTPException(400, "unknown guide")
+    with db.conn() as c:
+        if c.execute("SELECT 1 FROM epg_sources WHERE url=?", (url,)).fetchone():
+            return back("/epg", "That guide is already added.")
+        eid = c.execute("INSERT INTO epg_sources(name, url, refresh_hours) VALUES(?,?,24)", (guides.name_for(url), url)).lastrowid
+    enqueue("epg", eid)
+    enqueue("automap", 0)
+    return back("/epg", "Guide added. Loading it in the background, then matching it to your channels.")
 
 
 @app.post("/epg/{eid}/edit")
@@ -975,10 +994,11 @@ def _lineup_scopes(c):
 
 @app.get("/channels/lineups", response_class=HTMLResponse)
 def lineups_page(request: Request, lineup: int = 0, scope: str = "", country: str = "", postcode: str = "", find: int = 0):
-    found, err = [], ""
+    found, err, used_example = [], "", ""
     if find:
         try:
             found = lineups.find(country or "gbr", postcode)
+            used_example = "" if postcode.strip() else lineups.example_postcode(country or "gbr")
             if not found:
                 err = "Plex has no line-ups for that country and postcode."
         except Exception as e:                      # noqa: BLE001 - shown to the user
@@ -1000,9 +1020,9 @@ def lineups_page(request: Request, lineup: int = 0, scope: str = "", country: st
     matched = [r for r in rows if r["new"] is not None]
     top = max([r["new"] for r in matched] or [0])
     rest_from = int(top // 1000 + 1) * 1000 + 1 if matched else 1
-    return page(request, "lineups.html", saved=saved, found=found, err=err, country=country or "gbr", postcode=postcode,
+    return page(request, "lineups.html", countries=lineups.country_choices(), saved=saved, found=found, err=err, country=country or "gbr", postcode=postcode,
                 scopes=scopes, scope=scope, cur=cur, rows=rows, missing=missing, matched=len(matched),
-                rest_from=rest_from, undo=undo, plex_ready=bool(vod.plex_settings()[1]))
+                rest_from=rest_from, undo=undo, plex_ready=bool(vod.plex_settings()[1]), used_example=used_example)
 
 
 @app.post("/channels/lineups/get")
@@ -1787,7 +1807,7 @@ def profile_page(request: Request, pid: int):
         hidden = c.execute("""SELECT ch.id, ch.name FROM profile_hidden h JOIN channels ch ON ch.id=h.channel_id
                               WHERE h.profile_id=? ORDER BY ch.name""", (pid,)).fetchall()
     return page(request, "profile.html", p=p, chans=chans, groups=groups, chosen=chosen, hidden=hidden,
-                base=base_url(request))
+                base=base_url(request), languages=audio.LANGUAGES)
 
 
 @app.post("/profiles/{pid}")
@@ -1797,12 +1817,13 @@ async def profile_save(request: Request, pid: int):
         p = _profile(c, pid)
         kind = form.get("kind") if form.get("kind") in ("generic", "jellyfin", "emby", "plex") else p["kind"]
         c.execute("""UPDATE profiles SET name=?, kind=?, numbering=?, start_number=?, tuner_count=?, dummy_epg=?, all_groups=?,
-                     audio_aac=?, in_guide=? WHERE id=?""",
+                     audio_aac=?, audio_lang=?, in_guide=? WHERE id=?""",
                   ((form.get("name") or "").strip() or p["name"], kind,
                    "sequential" if form.get("numbering") == "sequential" else "channel",
                    _int(form.get("start_number"), 1, 1, 10**6), _int(form.get("tuner_count"), 2, 1, 32),
                    1 if form.get("dummy_epg") else 0, 1 if form.get("all_groups") else 0,
-                   1 if form.get("audio_aac") else 0, 1 if form.get("in_guide") else 0, pid))
+                   1 if form.get("audio_aac") else 0, form.get("audio_lang") if form.get("audio_lang") in audio.NAMES else "",
+                   1 if form.get("in_guide") else 0, pid))
         if form.get("groups_sent"):
             c.execute("DELETE FROM profile_groups WHERE profile_id=?", (pid,))
             c.executemany("INSERT OR IGNORE INTO profile_groups(profile_id, group_title) VALUES(?,?)",
@@ -1824,9 +1845,32 @@ def profile_hide(pid: int, channel_id: int = Form(...), hide: str = Form("1")):
 @app.post("/profiles/{pid}/token")
 def profile_token(pid: int):
     with db.conn() as c:
-        _profile(c, pid)
-        c.execute("UPDATE profiles SET token=? WHERE id=?", (secrets.token_urlsafe(18), pid))
+        p = _profile(c, pid)
+        old = ",".join(([p["token"]] + [t for t in p["old_tokens"].split(",") if t])[:5])
+        c.execute("UPDATE profiles SET token=?, old_tokens=? WHERE id=?", (secrets.token_urlsafe(18), old, pid))
+    if p["kind"] in ("jellyfin", "emby"):
+        return back(f"/profiles/{pid}#connect", "New address made. The old one stops working: press Set it up below "
+                    f"to change it in {p['kind'].capitalize()}, or change it there yourself.")
     return back(f"/profiles/{pid}", "New address made. The old one stops working: update it in your media server.")
+
+
+@app.post("/profiles/{pid}/connect")
+def profile_connect(request: Request, pid: int, server: str = Form(""), key: str = Form(""), tk_base: str = Form(""),
+                    next: str = Form("")):
+    nxt = _safe_next(next or f"/profiles/{pid}#connect")
+    with db.conn() as c:
+        p = _profile(c, pid)
+    base = mediaservers._clean(tk_base) or base_url(request)
+    m3u, epg = f"{base}/o/{p['token']}/playlist.m3u", f"{base}/o/{p['token']}/epg.xml"
+    try:
+        done = mediaservers.connect(p["kind"], server, key, m3u, epg, p["token"], [t for t in p["old_tokens"].split(",") if t],
+                                    name=f"Tunerkit ({p['name']})", tuners=p["tuner_count"])
+    except mediaservers.SetupError as e:
+        return back(nxt, str(e))
+    with db.conn() as c:
+        c.execute("UPDATE profiles SET media_server=? WHERE id=?", (mediaservers._clean(server), pid))
+    return back(nxt, f"{p['kind'].capitalize()} is set up: {', '.join(done)}. Its channels and guide appear in a minute or two "
+                     f"(Live TV in {p['kind'].capitalize()}). You can delete the API key there now.")
 
 
 @app.post("/profiles/{pid}/delete")
@@ -2088,7 +2132,7 @@ async def out_stream(request: Request, token: str, cid: int):
         raise HTTPException(404, "unknown channel")
     label = auth.client_ip(request) or "viewer"
     try:
-        s, q = await manager.join(cid, label, audio_aac=bool(p["audio_aac"]))
+        s, q = await manager.join(cid, label, audio_aac=bool(p["audio_aac"]), lang=p["audio_lang"])
     except NoStream as e:
         return PlainTextResponse(f"Channel unavailable: {e}", status_code=503)
     return StreamingResponse(manager.feed(s, q), media_type="video/mp2t",
@@ -2133,8 +2177,26 @@ def watch_page(request: Request, cid: int):
     return page(request, "watch.html", ch=ch, chans=chans, prev_id=prev_id, next_id=next_id, shows=shows, now=now)
 
 
+def _browser_session_key(cid):
+    """The browser shares the every-track session; it rides on a running one-track (Plex) session instead of
+    opening a second provider connection."""
+    full = manager._key(cid, False)
+    if full not in manager.sessions:
+        for k, sess in manager.sessions.items():
+            if k[0] == cid and not sess.done:
+                return k
+    return full
+
+
+@app.get("/watch/{cid:int}/audio")
+def watch_audio(cid: int):
+    s = manager.sessions.get(_browser_session_key(cid))
+    tracks = s.tracks if s and not s.audio_aac else []
+    return {"tracks": [{"i": i, "code": t.removesuffix("-ad"), "label": audio.label(t, i)} for i, t in enumerate(tracks)]}
+
+
 @app.get("/watch/{cid:int}/live.mp4")
-async def watch_stream(request: Request, cid: int):
+async def watch_stream(request: Request, cid: int, a: int = -1, lang: str = ""):
     def ok():
         with db.conn() as c:
             return c.execute("SELECT 1 FROM channels WHERE id=?", (cid,)).fetchone() is not None
@@ -2142,8 +2204,10 @@ async def watch_stream(request: Request, cid: int):
         raise HTTPException(404, "no such channel")
     label = "browser " + (auth.client_ip(request) or "")
     try:
-        s, q = await manager.join(cid, label.strip(), audio_aac=True)
-        body = await manager.browser_mp4(s, q)
+        k = _browser_session_key(cid)
+        s, q = await manager.join(cid, label.strip(), audio_aac=k[1], lang=k[2])
+        body = await manager.browser_mp4(s, q, track=a if a >= 0 and not s.audio_aac else None,
+                                         lang=audio.code(lang) if not s.audio_aac else "")
     except NoStream as e:
         return PlainTextResponse(f"Channel unavailable: {e}", status_code=503)
     return StreamingResponse(body, media_type="video/mp4", headers={"Cache-Control": "no-store"})

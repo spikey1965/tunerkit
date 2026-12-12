@@ -17,11 +17,11 @@
 <h3>Add a line-up</h3>
 <form method="get" action="/channels/lineups" class="row">
 <input type="hidden" name="find" value="1">
-<label>Country code<input name="country" value="{{ country }}" style="width:80px" placeholder="gbr"></label>
-<label>Postcode<input name="postcode" value="{{ postcode }}" style="width:110px" placeholder="SW1A"></label>
+{% include "_country_picker.html" %}
 <button>Find line-ups</button>
-<span class="small mut">The postcode picks your region (BBC One South, ITV Meridian...). The first half is enough. UK = gbr, Ireland = irl, USA = usa, Canada = can, Australia = aus.</span></form>
+<span class="small mut">The postcode picks your region (BBC One South, ITV Meridian...). You can leave it empty for satellite and national line-ups. In the UK the first half is enough; Canada needs the whole postcode.</span></form>
 {% if err %}<p class="warn">{{ err }}</p>{% endif %}
+{% if found and used_example %}<p class="small mut">No postcode typed, so these are the line-ups for {{ used_example }}. Satellite and national line-ups are the same everywhere; type your postcode for local cable or regional channels.</p>{% endif %}
 {% if found %}<table>{% for title, uri in found %}<tr><td>{{ title }}</td><td>
 <form method="post" action="/channels/lineups/get" class="inline"><input type="hidden" name="uri" value="{{ uri }}"><input type="hidden" name="title" value="{{ title }}"><input type="hidden" name="country" value="{{ country }}"><button class="primary">Save this line-up</button></form></td></tr>{% endfor %}</table>{% endif %}
 </div>

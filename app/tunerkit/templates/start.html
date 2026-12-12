@@ -28,7 +28,8 @@
 {% if loading %}<p>⏳ Loading your channels… this page updates by itself.</p>{% elif src and src.last_error %}<p class="bad">Your channels didn't load: {{ src.last_error }}. <a href="/start?step=1">Check the details</a>.</p>{% elif src %}<p class="ok">✓ {{ n_channels }} channels loaded.</p>{% endif %}
 {% if guides %}<p>Guides:</p><ul>{% for g in guides %}<li>{{ g.name }}: {% if g.last_error %}<span class="bad">{{ g.last_error }}</span>{% elif g.last_refresh %}<span class="ok">loaded</span>{% else %}loading…{% endif %}</li>{% endfor %}</ul>{% endif %}
 <p class="mut">A guide (XMLTV) shows what's on. {% if guides %}You can add another one, for example from a free guide site. {% endif %}Tunerkit matches it to your channels by itself.</p>
-<form method="post" action="/start/guide" class="row"><label style="flex:1">Guide (XMLTV) link<input name="url" placeholder="https://example.com/guide.xml.gz" autocomplete="off"></label><button>Add guide</button></form>
+{% include "_guide_picker.html" %}
+<form method="post" action="/start/guide" class="row"><label style="flex:1">Or paste any guide (XMLTV) link<input name="url" placeholder="https://example.com/guide.xml.gz" autocomplete="off"></label><button>Add guide</button></form>
 <p class="row"><a class="btn primary" href="/start?step=3">Next →</a><a class="btn" href="/start?step=3">Skip</a></p></div>
 
 {% elif step == 3 %}
@@ -51,6 +52,7 @@
 {% for p in profiles if made and p.id|string == made %}
 <p class="ok">✓ <b>{{ p.name }}</b> is ready. Put these into {{ p.kind|capitalize if p.kind != 'generic' else 'your player' }}:</p>
 <div class="wiz-addr">{% include "_server_addresses.html" %}</div>
+{% set connect_next = '/start?step=4&made=%d' % p.id %}{% include "_connect_server.html" %}
 <p class="row"><a class="btn primary" href="/start?step=5">Next →</a><a class="btn" href="/profiles/{{ p.id }}">More server options</a></p>
 {% else %}
 {% if profiles %}<p class="mut">You have: {% for p in profiles %}<a href="/profiles/{{ p.id }}">{{ p.name }}</a>{{ ', ' if not loop.last }}{% endfor %}. Add another, or go on.</p>{% endif %}
@@ -69,15 +71,15 @@
 {% elif step == 5 %}
 <div class="card">
 <h2>Channel numbers <span class="small mut">(optional)</span></h2>
-<p class="mut">Give your channels the numbers they have on Sky Q, Virgin, Freeview, Freesat (UK) or your US cable, satellite or antenna line-up.</p>
+<p class="mut">Give your channels the numbers they have on a real line-up: Sky Q, Virgin or Freeview in the UK, HD+, Sky or Vodafone in Germany, Sky Italia or Tivù Sat in Italy, US cable, satellite or antenna, and line-ups in about 90 other countries.</p>
 {% if not plex_ready %}
 <p>Line-ups come from Plex's TV guide service, so this needs a Plex token (a free Plex account is fine). Add it in <a href="/start?step=4">step 4</a> or on <a href="/settings">Settings</a>, or skip this.</p>
 {% else %}
 <form method="get" action="/start" class="row"><input type="hidden" name="step" value="5">
-<label>Country<select name="country">{% for v, t in [('gbr','UK'),('usa','USA'),('can','Canada'),('irl','Ireland'),('aus','Australia')] %}<option value="{{ v }}" {{ 'selected' if v == country }}>{{ t }}</option>{% endfor %}</select></label>
-<label>Postcode / ZIP<input name="postcode" value="{{ postcode }}" style="width:120px" placeholder="SW1A or 10001"></label>
+{% include "_country_picker.html" %}
 <button>Find line-ups</button></form>
 {% if err %}<p class="warn">{{ err }}</p>{% endif %}
+{% if found and used_example %}<p class="small mut">No postcode typed, so these are the line-ups for {{ used_example }}. Satellite and national line-ups are the same everywhere; type your postcode for local cable or regional channels.</p>{% endif %}
 {% if found %}<form method="post" action="/start/lineup">
 <input type="hidden" name="country" value="{{ country }}">
 {% if profiles|length > 1 %}<label>Number the channels of<select name="pid">{% for p in profiles %}<option value="{{ p.id }}">Server: {{ p.name }}</option>{% endfor %}<option value="0">All switched-on channels</option></select></label>
