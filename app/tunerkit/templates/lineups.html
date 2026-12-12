@@ -1,0 +1,60 @@
+{% extends "base.html" %}{% block title %}Line-ups{% endblock %}{% block body %}
+<div class="tvg-bar"><h1>Channel line-ups</h1><a class="btn" href="/channels/reorder">Reorder</a><a class="btn" href="/channels">← Channels</a></div>
+<p class="small mut">Give your channels the numbers they have on Sky Q, Virgin, Freeview, Freesat and other line-ups. The line-ups come from Plex's TV guide service (the same list Plex shows when you set up Live TV). You see every change before it's made, and you can undo it.</p>
+{% if undo %}<form method="post" action="/channels/lineups/undo" class="card row" style="align-items:center"><input type="hidden" name="back_to" value="/channels/lineups{{ ('?lineup=' ~ cur.id ~ '&scope=' ~ (scope|urlencode)) if cur else '' }}">
+<span>Changed your mind about the last renumbering?</span><button>Undo it</button></form>{% endif %}
+
+{% if not plex_ready %}<div class="card warn">Line-ups are fetched through your Plex server. Add Plex's address and token on <a href="/settings">Settings</a> (Films and series section) first.</div>{% endif %}
+
+<div class="card">
+<h2>Saved line-ups</h2>
+{% if saved %}<table><tr><th>Line-up</th><th>Channels</th><th>Updated</th><th></th></tr>
+{% for l in saved %}<tr{% if cur and cur.id == l.id %} class="on"{% endif %}><td><a href="/channels/lineups?lineup={{ l.id }}">{{ l.title }}</a></td><td>{{ l.n }}</td><td class="small mut">{{ l.fetched|ago if l.fetched }}</td>
+<td class="row"><a class="btn" href="/channels/lineups?lineup={{ l.id }}">Use</a>
+<form method="post" action="/channels/lineups/{{ l.id }}/refresh" class="inline"><button title="Fetch it again from Plex">Update</button></form>
+<form method="post" action="/channels/lineups/{{ l.id }}/delete" class="inline"><button title="Forget this line-up (channel numbers stay)">Remove</button></form></td></tr>{% endfor %}</table>
+{% else %}<p class="mut">None yet. Find one below.</p>{% endif %}
+<h3>Add a line-up</h3>
+<form method="get" action="/channels/lineups" class="row">
+<input type="hidden" name="find" value="1">
+<label>Country code<input name="country" value="{{ country }}" style="width:80px" placeholder="gbr"></label>
+<label>Postcode<input name="postcode" value="{{ postcode }}" style="width:110px" placeholder="SW1A"></label>
+<button>Find line-ups</button>
+<span class="small mut">The postcode picks your region (BBC One South, ITV Meridian...). The first half is enough. UK = gbr, Ireland = irl, USA = usa, Canada = can, Australia = aus.</span></form>
+{% if err %}<p class="warn">{{ err }}</p>{% endif %}
+{% if found %}<table>{% for title, uri in found %}<tr><td>{{ title }}</td><td>
+<form method="post" action="/channels/lineups/get" class="inline"><input type="hidden" name="uri" value="{{ uri }}"><input type="hidden" name="title" value="{{ title }}"><input type="hidden" name="country" value="{{ country }}"><button class="primary">Save this line-up</button></form></td></tr>{% endfor %}</table>{% endif %}
+</div>
+
+{% if cur %}
+<div class="card">
+<h2>{{ cur.title }}</h2>
+<form method="get" action="/channels/lineups" class="row"><input type="hidden" name="lineup" value="{{ cur.id }}">
+<label>Channels to number<select name="scope">{% for v, t in scopes %}<option value="{{ v }}" {{ 'selected' if v == scope }}>{{ t }}</option>{% endfor %}</select></label>
+<button>Show</button><span class="small mut">Pick the server or group with your UK channels, so Australian "Nine" isn't matched to a UK channel.</span></form>
+{% if rows %}
+<p><b>{{ matched }}</b> of your {{ rows|length }} switched-on channels matched. Check the list: untick anything that's wrong, or type a different number. Near matches (marked <span class="tag">check</span>) and extra copies of the same channel (regional or backup versions, which would get .1, .2...) start unticked.</p>
+<form method="post" action="/channels/lineups/{{ cur.id }}/apply">
+<input type="hidden" name="scope" value="{{ scope }}">
+<table class="lineup-plan"><tr><th></th><th>Your channel</th><th>Now</th><th>New number</th><th>{{ cur.title.split(' (')[0] }} channel</th></tr>
+{% for r in rows if r.new is not none %}<tr>
+<td><input type="checkbox" name="use_{{ r.ch.id }}" value="1" {{ 'checked' if r.how != 'close' and not r.dup }} aria-label="Use"></td>
+<td>{{ r.ch.name }}{% if r.ch.group_title %} <span class="small mut">{{ r.ch.group_title }}</span>{% endif %}</td>
+<td class="mut">{{ r.ch.number|num if r.ch.number is not none else '–' }}</td>
+<td><input name="n_{{ r.ch.id }}" value="{{ r.new|num }}" style="width:80px" inputmode="decimal"></td>
+<td>{{ r.lc.title }}{% if r.how == 'close' %} <span class="tag">check</span>{% endif %}{% if r.dup %} <span class="small mut">(another copy, so .{{ (r.new|string).split('.')[-1] }})</span>{% endif %}</td></tr>{% endfor %}
+</table>
+{% set unm = rows|selectattr('new', 'none')|list %}
+{% if unm %}<details><summary>{{ unm|length }} of your channels aren't in {{ cur.title.split(' (')[0] }}</summary>
+<p class="small">{% for r in unm %}{{ r.ch.name }} <span class="mut">({{ r.ch.number|num if r.ch.number is not none else '–' }})</span>{{ ', ' if not loop.last }}{% endfor %}</p></details>{% endif %}
+{% if missing %}<details><summary>{{ missing|length }} {{ cur.title.split(' (')[0] }} channels you don't have (or that didn't match)</summary>
+<p class="small">{% for m in missing %}{{ m.vcn }} {{ m.title }}{{ ', ' if not loop.last }}{% endfor %}</p></details>{% endif %}
+<div class="ro-save">
+<label><input type="radio" name="rest" value="keep" checked> Leave the other channels' numbers alone</label>
+<label><input type="radio" name="rest" value="move"> Number the other channels from <input name="rest_from" type="number" min="0" step="1" value="{{ rest_from }}"></label>
+<button class="primary">Renumber ticked channels</button></div>
+</form>
+{% else %}<p class="mut">No switched-on channels in that choice.</p>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

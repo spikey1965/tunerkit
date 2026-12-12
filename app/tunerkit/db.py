@@ -213,6 +213,22 @@ CREATE TABLE IF NOT EXISTS vod_episodes(
   UNIQUE(title_id, ext_id)
 );
 CREATE INDEX IF NOT EXISTS vod_episodes_title ON vod_episodes(title_id, season, episode);
+CREATE TABLE IF NOT EXISTS lineups(              -- channel line-ups (Sky Q, Virgin, Freeview...) fetched from Plex
+  id INTEGER PRIMARY KEY,
+  uri TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  country TEXT NOT NULL DEFAULT '',
+  fetched INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS lineup_channels(
+  lineup_id INTEGER NOT NULL REFERENCES lineups(id) ON DELETE CASCADE,
+  vcn TEXT NOT NULL,
+  title TEXT NOT NULL,
+  call_sign TEXT NOT NULL DEFAULT '',
+  hd INTEGER NOT NULL DEFAULT 0,
+  radio INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS lineup_channels_l ON lineup_channels(lineup_id);
 CREATE TABLE IF NOT EXISTS vod_downloads(       -- films ('f') and episodes ('e') saved into the recordings folder
   id INTEGER PRIMARY KEY,
   kind TEXT NOT NULL,

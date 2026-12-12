@@ -1,33 +1,8 @@
 {% extends "base.html" %}{% block title %}{{ p.name }}{% endblock %}{% block body %}
-{% set m3u = base ~ '/o/' ~ p.token ~ '/playlist.m3u' %}{% set epg = base ~ '/o/' ~ p.token ~ '/epg.xml' %}{% set hdhr = base ~ '/hdhr/' ~ p.token %}
 <p><a href="/profiles">← Servers</a></p>
 <h1>{{ p.name }}</h1>
 <div class="card"><h2 style="margin-top:0">Addresses for {{ p.kind|capitalize if p.kind != 'generic' else 'your player' }}</h2>
-{% if p.kind == 'plex' %}
-<p>Plex: <b>Settings → Live TV &amp; DVR → Set up Plex DVR</b>. If Tunerkit isn't found, choose "Enter its network address manually" and paste:</p>
-<p><span class="url">{{ hdhr }}</span> <button data-copy="{{ hdhr }}">Copy</button></p>
-<p>When Plex asks for a guide, choose "Have an XMLTV guide on your server? Click here" and paste:</p>
-<p><span class="url">{{ epg }}</span> <button data-copy="{{ epg }}">Copy</button></p>
-<p class="small mut">Live TV and DVR in Plex need Plex Pass. Plex has to reach the address above, so use this machine's LAN address, not localhost.</p>
-{% elif p.kind == 'jellyfin' %}
-<p>Jellyfin: <b>Dashboard → Live TV → Tuner devices → +</b>, type <b>M3U Tuner</b>, file or URL:</p>
-<p><span class="url">{{ m3u }}</span> <button data-copy="{{ m3u }}">Copy</button></p>
-<p>Then <b>TV guide data providers → + → XMLTV</b>, file or URL:</p>
-<p><span class="url">{{ epg }}</span> <button data-copy="{{ epg }}">Copy</button></p>
-<p class="small mut">Set the tuner's "Simultaneous stream limit" to the provider's connection count.</p>
-{% elif p.kind == 'emby' %}
-<p>Emby: <b>Settings → Live TV → Add TV source → M3U Tuner</b>, URL:</p>
-<p><span class="url">{{ m3u }}</span> <button data-copy="{{ m3u }}">Copy</button></p>
-<p>Then <b>Add guide data provider → XMLTV</b>:</p>
-<p><span class="url">{{ epg }}</span> <button data-copy="{{ epg }}">Copy</button></p>
-<p class="small mut">Some Emby Live TV features (DVR) need Emby Premiere.</p>
-{% else %}
-<p>Playlist (M3U): <span class="url">{{ m3u }}</span> <button data-copy="{{ m3u }}">Copy</button></p>
-<p>Guide (XMLTV): <span class="url">{{ epg }}</span> <button data-copy="{{ epg }}">Copy</button></p>
-{% endif %}
-<details><summary class="small">All addresses</summary><p class="small">
-M3U <span class="url">{{ m3u }}</span><br>XMLTV <span class="url">{{ epg }}</span> (also <code>.xml.gz</code>)<br>HDHomeRun <span class="url">{{ hdhr }}</span></p></details>
-<p class="small mut">Anyone with these addresses can watch your channels. Keep them private.</p>
+{% include "_server_addresses.html" %}
 <form method="post" action="/profiles/{{ p.id }}/token" data-confirm="Make new addresses? The current ones stop working."><button>Make new addresses</button></form>
 </div>
 

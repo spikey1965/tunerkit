@@ -1,0 +1,92 @@
+{% extends "base.html" %}{% block title %}Quick setup{% endblock %}
+{% block head %}{% if (step == 2 and (loading or epg_busy)) or (step == 3 and loading) %}<meta http-equiv="refresh" content="4">{% endif %}{% endblock %}
+{% block body %}
+<div class="tvg-bar"><h1>Quick setup</h1><a class="btn" href="/">Finish later</a></div>
+<ol class="wiz-steps">{% for s in steps %}<li class="{{ 'on' if loop.index == step else ('done' if loop.index < step) }}"><a href="/start?step={{ loop.index }}">{{ loop.index }}. {{ s }}</a></li>{% endfor %}</ol>
+
+{% if step == 1 %}
+<div class="card">
+<h2>Your IPTV</h2>
+{% if src %}<p class="ok">✓ You already have a source: <b>{{ src.name }}</b>{% if loading %} (loading its channels…){% else %} with {{ n_channels }} channels{% endif %}. You can add another, or go on.</p>{% endif %}
+<p class="mut">Your provider gives you either an <b>M3U link</b> (a long address, often ending in <code>.m3u</code> or <code>get.php?…</code>) or an <b>Xtream login</b> (server address, username and password).</p>
+<form method="post" action="/start/source" class="wiz-form">
+<div class="wiz-choice">
+<label><input type="radio" name="kind" value="xtream" checked> Xtream login</label>
+<label><input type="radio" name="kind" value="m3u"> M3U link</label></div>
+<fieldset data-kind="xtream"><label>Server address<input name="server" placeholder="http://provider.example:8080" autocomplete="off"></label>
+<label>Username<input name="username" autocomplete="off"></label>
+<label>Password<input name="password" type="password" autocomplete="new-password"></label>
+<p class="small mut">Your provider's TV guide is added for you with an Xtream login.</p></fieldset>
+<fieldset data-kind="m3u"><label>M3U link<input name="url" placeholder="http://provider.example/get.php?username=…&amp;type=m3u_plus" autocomplete="off"></label></fieldset>
+<label>How many things can you watch at once? <span class="small mut">(your plan's connections)</span><input name="max_streams" type="number" min="1" max="50" value="1" style="width:90px"></label>
+<p class="row"><button class="primary">Add and load channels</button>{% if src %}<a class="btn" href="/start?step=2">Next →</a>{% endif %}</p>
+</form></div>
+
+{% elif step == 2 %}
+<div class="card">
+<h2>TV guide</h2>
+{% if loading %}<p>⏳ Loading your channels… this page updates by itself.</p>{% elif src and src.last_error %}<p class="bad">Your channels didn't load: {{ src.last_error }}. <a href="/start?step=1">Check the details</a>.</p>{% elif src %}<p class="ok">✓ {{ n_channels }} channels loaded.</p>{% endif %}
+{% if guides %}<p>Guides:</p><ul>{% for g in guides %}<li>{{ g.name }}: {% if g.last_error %}<span class="bad">{{ g.last_error }}</span>{% elif g.last_refresh %}<span class="ok">loaded</span>{% else %}loading…{% endif %}</li>{% endfor %}</ul>{% endif %}
+<p class="mut">A guide (XMLTV) shows what's on. {% if guides %}You can add another one, for example from a free guide site. {% endif %}Tunerkit matches it to your channels by itself.</p>
+<form method="post" action="/start/guide" class="row"><label style="flex:1">Guide (XMLTV) link<input name="url" placeholder="https://example.com/guide.xml.gz" autocomplete="off"></label><button>Add guide</button></form>
+<p class="row"><a class="btn primary" href="/start?step=3">Next →</a><a class="btn" href="/start?step=3">Skip</a></p></div>
+
+{% elif step == 3 %}
+<div class="card">
+<h2>Pick your channels</h2>
+{% if loading %}<p>⏳ Still loading your channels… this page updates by itself.</p>{% endif %}
+{% if groups %}
+<p class="mut">Your provider puts channels in groups. Tick the ones you want: they're switched on, and the rest stay off (you can change any of it later on the Channels page). {% if on_total %}<b>{{ on_total }}</b> are switched on already.{% endif %}</p>
+<form method="post" action="/start/groups">
+<p><input type="search" id="wiz-filter" placeholder="Filter groups, e.g. UK or Sports" style="max-width:320px"></p>
+<div class="wiz-groups">{% for g in groups %}<label data-g="{{ g.g|lower }}"><input type="checkbox" name="g" value="{{ g.g }}" {{ 'checked' if g.on_n }}> {{ g.g or '(no group)' }} <span class="small mut">{{ g.n }}{% if g.guide_n %} · {{ g.guide_n }} with guide{% endif %}</span></label>{% endfor %}</div>
+<p class="row"><button class="primary">Switch on and go on →</button><a class="btn" href="/start?step=4">Skip</a></p></form>
+{% elif not loading %}<p>No channels yet. <a href="/start?step=1">Add your IPTV first</a>.</p>{% endif %}
+</div>
+
+{% elif step == 4 %}
+<div class="card">
+<h2>Media server</h2>
+{% set made = request.query_params.get('made') %}
+{% for p in profiles if made and p.id|string == made %}
+<p class="ok">✓ <b>{{ p.name }}</b> is ready. Put these into {{ p.kind|capitalize if p.kind != 'generic' else 'your player' }}:</p>
+<div class="wiz-addr">{% include "_server_addresses.html" %}</div>
+<p class="row"><a class="btn primary" href="/start?step=5">Next →</a><a class="btn" href="/profiles/{{ p.id }}">More server options</a></p>
+{% else %}
+{% if profiles %}<p class="mut">You have: {% for p in profiles %}<a href="/profiles/{{ p.id }}">{{ p.name }}</a>{{ ', ' if not loop.last }}{% endfor %}. Add another, or go on.</p>{% endif %}
+<p class="mut">Where will you watch? Tunerkit looks like a TV tuner to Plex, and gives Jellyfin, Emby and other players a playlist and guide.</p>
+<form method="post" action="/start/server" class="wiz-form">
+<div class="wiz-choice">{% for v, t in kinds %}<label><input type="radio" name="kind" value="{{ v }}" {{ 'checked' if loop.first }}> {{ t }}</label>{% endfor %}</div>
+<label>Name <span class="small mut">(optional, e.g. UK)</span><input name="name" style="max-width:240px"></label>
+<fieldset data-kind="plex"><p class="small mut">Optional, for channel numbers (next step) and the films share: your Plex address and token.</p>
+<label>Plex address<input name="plex_url" value="{{ plex_url }}" placeholder="http://192.168.1.10:32400"></label>
+<label>Plex token{% if plex_token_set %} <span class="small ok">(saved; leave blank to keep it)</span>{% endif %}<input name="plex_token" type="password" autocomplete="off"></label>
+<p class="small mut">To find the token: in Plex Web open any film, <b>⋯ → Get Info → View XML</b>; the address ends in <code>X-Plex-Token=…</code>. Copy the part after the <code>=</code>.</p></fieldset>
+<p class="row"><button class="primary">Add server</button>{% if profiles %}<a class="btn" href="/start?step=5">Skip</a>{% endif %}</p>
+</form>
+{% endfor %}</div>
+
+{% elif step == 5 %}
+<div class="card">
+<h2>Channel numbers <span class="small mut">(optional)</span></h2>
+<p class="mut">Give your channels the numbers they have on Sky Q, Virgin, Freeview, Freesat (UK) or your US cable, satellite or antenna line-up.</p>
+{% if not plex_ready %}
+<p>Line-ups come from Plex's TV guide service, so this needs a Plex token (a free Plex account is fine). Add it in <a href="/start?step=4">step 4</a> or on <a href="/settings">Settings</a>, or skip this.</p>
+{% else %}
+<form method="get" action="/start" class="row"><input type="hidden" name="step" value="5">
+<label>Country<select name="country">{% for v, t in [('gbr','UK'),('usa','USA'),('can','Canada'),('irl','Ireland'),('aus','Australia')] %}<option value="{{ v }}" {{ 'selected' if v == country }}>{{ t }}</option>{% endfor %}</select></label>
+<label>Postcode / ZIP<input name="postcode" value="{{ postcode }}" style="width:120px" placeholder="SW1A or 10001"></label>
+<button>Find line-ups</button></form>
+{% if err %}<p class="warn">{{ err }}</p>{% endif %}
+{% if found %}<form method="post" action="/start/lineup">
+<input type="hidden" name="country" value="{{ country }}">
+{% if profiles|length > 1 %}<label>Number the channels of<select name="pid">{% for p in profiles %}<option value="{{ p.id }}">Server: {{ p.name }}</option>{% endfor %}<option value="0">All switched-on channels</option></select></label>
+{% else %}<input type="hidden" name="pid" value="{{ profiles[0].id if profiles else 0 }}">{% endif %}
+<div class="wiz-groups">{% for title, uri in found %}<label><input type="radio" name="pick" value="{{ loop.index0 }}" {{ 'checked' if loop.first }}> {{ title }}</label>
+<input type="hidden" name="uri_{{ loop.index0 }}" value="{{ uri }}"><input type="hidden" name="title_{{ loop.index0 }}" value="{{ title }}">{% endfor %}</div>
+<p class="row"><button class="primary">Match my channels →</button></p>
+<p class="small mut">Next you'll see every match before anything changes.</p></form>{% endif %}
+{% endif %}
+<p class="row"><a class="btn primary" href="/">Finish</a></p></div>
+{% endif %}
+{% endblock %}

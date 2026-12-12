@@ -80,3 +80,60 @@ if (player) {
   v.addEventListener("error", function () { if (err) err.hidden = false; });
   if (v.dataset.next) v.addEventListener("ended", function () { location.href = v.dataset.next; });
 })();
+
+// reorder channels: drag and drop, arrow buttons, quick sorts (no inline scripts: CSP)
+const roList = document.getElementById("reorder-list");
+if (roList) {
+  const field = document.getElementById("reorder-order"), status = document.getElementById("reorder-status");
+  const start = field.value;
+  const sync = () => {
+    field.value = [...roList.children].map(li => li.dataset.id).join(",");
+    status.textContent = field.value === start ? "" : "Not saved yet.";
+  };
+  const put = items => { roList.replaceChildren(...items); sync(); };
+  roList.addEventListener("click", e => {
+    const b = e.target.closest("button[data-move]"); if (!b) return;
+    const li = b.closest("li"), m = b.dataset.move;
+    if (m === "up" && li.previousElementSibling) roList.insertBefore(li, li.previousElementSibling);
+    else if (m === "down" && li.nextElementSibling) roList.insertBefore(li.nextElementSibling, li);
+    else if (m === "top") roList.prepend(li);
+    else if (m === "bottom") roList.append(li);
+    li.classList.add("ro-moved"); setTimeout(() => li.classList.remove("ro-moved"), 600);
+    b.focus(); sync();
+  });
+  let dragged = null;
+  roList.addEventListener("dragstart", e => { dragged = e.target.closest("li"); dragged.classList.add("ro-drag"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", dragged.dataset.id); });
+  roList.addEventListener("dragend", () => { if (dragged) dragged.classList.remove("ro-drag"); dragged = null; sync(); });
+  roList.addEventListener("dragover", e => {
+    e.preventDefault(); const over = e.target.closest("li"); if (!dragged || !over || over === dragged) return;
+    const r = over.getBoundingClientRect();
+    roList.insertBefore(dragged, e.clientY > r.top + r.height / 2 ? over.nextElementSibling : over);
+  });
+  roList.addEventListener("drop", e => e.preventDefault());
+  document.querySelectorAll("button[data-sort]").forEach(b => b.addEventListener("click", () => {
+    const items = [...roList.children], s = b.dataset.sort;
+    if (s === "az") items.sort((a, c) => a.dataset.name.localeCompare(c.dataset.name, undefined, {numeric: true}));
+    else if (s === "za") items.sort((a, c) => c.dataset.name.localeCompare(a.dataset.name, undefined, {numeric: true}));
+    else if (s === "fav") items.sort((a, c) => c.dataset.fav - a.dataset.fav);
+    else items.sort((a, c) => a.dataset.pos - c.dataset.pos);
+    put(items);
+  }));
+  window.addEventListener("beforeunload", e => { if (field.value !== start && !roList.closest("form").dataset.saving) { e.preventDefault(); e.returnValue = ""; } });
+  roList.closest("form").addEventListener("submit", e => { e.currentTarget.dataset.saving = "1"; });
+}
+
+// quick setup: show the fields for the chosen kind, filter the group list
+document.querySelectorAll(".wiz-form").forEach(f => {
+  const sets = f.querySelectorAll("fieldset[data-kind]");
+  const show = () => {
+    const k = (f.querySelector("input[name=kind]:checked") || {}).value;
+    sets.forEach(s => { s.hidden = s.dataset.kind !== k; });
+  };
+  f.querySelectorAll("input[name=kind]").forEach(r => r.addEventListener("change", show));
+  show();
+});
+const wizFilter = document.getElementById("wiz-filter");
+if (wizFilter) wizFilter.addEventListener("input", () => {
+  const q = wizFilter.value.trim().toLowerCase();
+  document.querySelectorAll(".wiz-groups label[data-g]").forEach(l => { l.hidden = q && !l.dataset.g.includes(q); });
+});

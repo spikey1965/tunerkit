@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block title %}Channels{% endblock %}{% block body %}
-<div class="tvg-bar"><h1>Channels</h1><a class="btn" href="/names">Tidy names</a><a class="btn" href="/logos">Logos</a></div>
+<div class="tvg-bar"><h1>Channels</h1><a class="btn" href="/channels/reorder{{ ('?group=' ~ (group|urlencode)) if group else '' }}">Reorder</a><a class="btn" href="/channels/lineups">Line-ups</a><a class="btn" href="/names">Tidy names</a><a class="btn" href="/logos">Logos</a></div>
 <form method="get" action="/channels" class="row card">
 <label>Search<input name="q" value="{{ q }}" placeholder="name"></label>
 <label>Group<select name="group"><option value="">All groups</option>

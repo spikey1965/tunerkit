@@ -2,6 +2,7 @@
 import asyncio
 import collections
 import html
+import json
 import logging
 import math
 import re
@@ -19,7 +20,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import auth, catalog, config, db, downloads, outputs, recorder, tvguide, vod
+from . import auth, catalog, config, db, downloads, lineups, outputs, recorder, tvguide, vod
 from .parsers import xtream
 from .proxy import NoStream, manager
 from .redact import redact
@@ -249,7 +250,14 @@ def setup_save(request: Request, username: str = Form(...), password: str = Form
     if err:
         return page(request, "setup.html", error=err)
     auth.set_password(username.strip(), password)
-    return back("/login", "Account created. Sign in.")
+    try:                                            # sign straight in and carry on with Quick setup
+        token = auth.check(username.strip(), password, auth.client_ip(request))
+    except ValueError:
+        return back("/login", "Account created. Sign in.")
+    resp = back("/start")
+    resp.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_DAYS * 86400, httponly=True, samesite="lax",
+                    secure=request.url.scheme == "https")
+    return resp
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -271,6 +279,153 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
     r.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_DAYS * 86400, httponly=True, samesite="lax",
                  secure=request.url.scheme == "https")
     return r
+
+
+# ---------------------------------------------------------------- quick setup (first run, or again from Settings)
+
+START_STEPS = ["IPTV", "TV guide", "Channels", "Media server", "Channel numbers"]
+SERVER_KINDS = [("plex", "Plex"), ("jellyfin", "Jellyfin"), ("emby", "Emby"), ("generic", "Other (Channels DVR, VLC, TiviMate...)")]
+
+
+def _start_state(c):
+    src = c.execute("SELECT * FROM sources ORDER BY id DESC LIMIT 1").fetchone()
+    loading = bool(src) and (("source", src["id"]) in queued or running.get("job") == ("source", src["id"])
+                             or (not src["last_refresh"] and not src["last_error"]))
+    return src, loading
+
+
+@app.get("/start", response_class=HTMLResponse)
+def start_page(request: Request, step: int = 1, country: str = "", postcode: str = ""):
+    step = max(1, min(step, len(START_STEPS)))
+    ctx = {"step": step, "steps": START_STEPS, "base": base_url(request)}
+    with db.conn() as c:
+        src, loading = _start_state(c)
+        ctx.update(src=src, loading=loading)
+        if src:
+            ctx["n_channels"] = c.execute("SELECT COUNT(*) FROM channels").fetchone()[0]
+        if step == 2:
+            ctx["guides"] = c.execute("SELECT * FROM epg_sources ORDER BY id").fetchall()
+            ctx["epg_busy"] = any(k == "epg" for k, _ in queued) or (running.get("job") or ("",))[0] == "epg"
+        if step == 3:
+            ctx["groups"] = c.execute("""SELECT coalesce(group_title,'') AS g, COUNT(*) AS n, SUM(enabled) AS on_n,
+                                                SUM(epg_xml_id IS NOT NULL) AS guide_n
+                                         FROM channels GROUP BY 1 ORDER BY 1 COLLATE NOCASE""").fetchall()
+            ctx["on_total"] = sum(g["on_n"] or 0 for g in ctx["groups"])
+        if step == 4:
+            ctx["profiles"] = c.execute("SELECT * FROM profiles ORDER BY id").fetchall()
+            ctx["kinds"] = SERVER_KINDS
+            ctx["plex_url"], tok, _ = vod.plex_settings()
+            ctx["plex_token_set"] = bool(tok)
+        if step == 5:
+            ctx["profiles"] = c.execute("SELECT * FROM profiles ORDER BY id").fetchall()
+            ctx["plex_ready"] = bool(vod.plex_settings()[1])
+            ctx["saved"] = c.execute("SELECT * FROM lineups ORDER BY title").fetchall()
+    if step == 5 and ctx["plex_ready"]:
+        if not country:
+            country, pc = lineups.plex_dvr_area()
+            postcode = postcode or pc
+        ctx["found"], ctx["err"] = [], ""
+        if postcode.strip():
+            try:
+                ctx["found"] = lineups.find(country or "gbr", postcode)
+                if not ctx["found"]:
+                    ctx["err"] = "Plex has no line-ups for that country and postcode."
+            except Exception as e:                  # noqa: BLE001
+                ctx["err"] = str(e) if isinstance(e, ValueError) else f"Couldn't reach Plex ({type(e).__name__})."
+    ctx.update(country=country or "gbr", postcode=postcode)
+    return page(request, "start.html", **ctx)
+
+
+@app.post("/start/source")
+def start_source(kind: str = Form(...), url: str = Form(""), server: str = Form(""), username: str = Form(""),
+                 password: str = Form(""), max_streams: str = Form("1")):
+    if kind == "xtream":
+        url = server
+        if not (url.strip() and username.strip() and password):
+            return back("/start?step=1", "Fill in the server address, username and password.")
+    elif kind == "m3u":
+        if not url.strip():
+            return back("/start?step=1", "Paste your M3U link.")
+    else:
+        raise HTTPException(400, "bad kind")
+    if not url.strip().lower().startswith(("http://", "https://", "/")):   # "provider.tv:8080" -> http://provider.tv:8080
+        url = "http://" + url.strip()
+    with db.conn() as c:
+        sid = c.execute("""INSERT INTO sources(name, kind, url, username, password, max_streams, refresh_hours)
+                           VALUES(?,?,?,?,?,?,24)""",
+                        ("IPTV" if kind == "m3u" else "Xtream", kind, url.strip(), username.strip(), password,
+                         _int(max_streams, 1, 0, 50))).lastrowid
+        eid = None
+        if kind == "xtream":
+            eid = c.execute("INSERT INTO epg_sources(name, url, refresh_hours) VALUES(?,?,24)",
+                            ("Xtream guide", xtream.guide_url(url.strip(), username.strip(), password))).lastrowid
+    enqueue("source", sid)
+    if eid:
+        enqueue("epg", eid)
+        enqueue("automap", 0)
+    return back("/start?step=2", "Loading your channels in the background." +
+                (" Your provider's TV guide was added too." if eid else ""))
+
+
+@app.post("/start/guide")
+def start_guide(url: str = Form("")):
+    if not url.strip():
+        return back("/start?step=2", "Paste the guide (XMLTV) link, or press Skip.")
+    with db.conn() as c:
+        eid = c.execute("INSERT INTO epg_sources(name, url, refresh_hours) VALUES('TV guide',?,24)", (url.strip(),)).lastrowid
+    enqueue("epg", eid)
+    enqueue("automap", 0)
+    return back("/start?step=2", "Guide added. Loading it in the background.")
+
+
+@app.post("/start/groups")
+async def start_groups(request: Request):
+    form = await request.form()
+    groups = [str(g) for g in form.getlist("g")]
+    if not groups:
+        return back("/start?step=3", "Tick at least one group, or press Skip.")
+    with db.conn() as c:
+        n = 0
+        for g in groups:
+            n += c.execute("UPDATE channels SET enabled=1 WHERE coalesce(group_title,'')=? AND enabled=0", (g,)).rowcount
+    enqueue("automap", 0)
+    return back("/start?step=4", f"Switched on {n} channels.")
+
+
+@app.post("/start/server")
+def start_server(kind: str = Form(...), name: str = Form(""), plex_url: str = Form(""), plex_token: str = Form("")):
+    if kind not in dict(SERVER_KINDS):
+        kind = "generic"
+    with db.conn() as c:
+        pid = c.execute("INSERT INTO profiles(name, kind, token, device_id, audio_aac) VALUES(?,?,?,?,?)",
+                        (name.strip() or dict(SERVER_KINDS)[kind].split(" (")[0], kind, secrets.token_urlsafe(18),
+                         secrets.token_hex(4).upper(), 1 if kind == "plex" else 0)).lastrowid
+    if plex_url.strip():
+        u = plex_url.strip().rstrip("/")
+        db.set_setting("plex_url", u if u.lower().startswith(("http://", "https://")) else "http://" + u)
+    if plex_token.strip():
+        db.set_setting("plex_token", plex_token.strip())
+    return back(f"/start?step=4&made={pid}", "Server added. Its setup steps are below.")
+
+
+@app.post("/start/lineup")
+async def start_lineup(request: Request):
+    form = await request.form()
+    k = str(form.get("pick", "0"))
+    uri, title, country = str(form.get(f"uri_{k}", "")), str(form.get(f"title_{k}", "")), str(form.get("country", ""))
+    pid = _int(form.get("pid"), 0)
+    if not uri:
+        return back("/start?step=5", "Pick a line-up.")
+    return await asyncio.to_thread(_start_lineup_load, uri, title, country, pid)
+
+
+def _start_lineup_load(uri, title, country, pid):
+    try:
+        lid = lineups.load(uri, title, country)
+    except Exception as e:                          # noqa: BLE001
+        return back("/start?step=5", str(e) if isinstance(e, ValueError) else f"Couldn't fetch the line-up ({type(e).__name__}).")
+    return back(f"/channels/lineups?lineup={lid}&scope={quote(f'p:{pid}' if pid else 'all')}",
+                f"Saved {title}. Check the list, then press Renumber ticked channels at the bottom.")
 
 
 # ---------------------------------------------------------------- settings
@@ -742,6 +897,195 @@ def _channel(c, cid):
     if not ch:
         raise HTTPException(404, "no such channel")
     return ch
+
+
+REORDER_MAX = 1500
+
+
+@app.get("/channels/reorder", response_class=HTMLResponse)
+def channels_reorder_page(request: Request, group: str | None = None, all_groups: int = 0):
+    """Drag switched-on channels into order; saving renumbers them."""
+    with db.conn() as c:
+        groups = c.execute("""SELECT coalesce(group_title, '') AS group_title, SUM(enabled) AS on_n FROM channels
+                              GROUP BY coalesce(group_title, '') HAVING on_n>0 ORDER BY 1 COLLATE NOCASE""").fetchall()
+        where, args = ["ch.enabled=1"], []
+        if len(groups) <= 1:
+            all_groups = 1
+        if not all_groups:
+            if group is None or group not in {g["group_title"] for g in groups}:
+                group = groups[0]["group_title"]
+            where.append("coalesce(ch.group_title, '')=?")
+            args.append(group)
+        rows = c.execute(f"""SELECT ch.id, ch.name, ch.number, ch.logo, ch.group_title FROM channels ch
+                             WHERE {" AND ".join(where)}
+                             ORDER BY ch.number IS NULL, ch.number, ch.name COLLATE NOCASE LIMIT ?""",
+                         args + [REORDER_MAX + 1]).fetchall()
+        favs = tvguide.favourite_ids(c, _user(request))
+    return page(request, "reorder.html", rows=rows[:REORDER_MAX], too_many=len(rows) > REORDER_MAX, groups=groups,
+                group=group or "", all_groups=all_groups, favs=favs)
+
+
+@app.post("/channels/reorder")
+def channels_reorder_save(order: str = Form(...), mode: str = Form("keep"), start: str = Form(""),
+                          group: str = Form(""), all_groups: int = Form(0)):
+    ids = [int(i) for i in order.split(",") if i.strip().isdigit()]
+    dest = "/channels/reorder?" + ("all_groups=1" if all_groups else f"group={quote(group)}")
+    if not ids or len(ids) != len(set(ids)):
+        return back(dest, "Nothing to save.")
+    with db.conn() as c:
+        found = {r["id"]: r["number"] for r in c.execute(
+            f"SELECT id, number FROM channels WHERE id IN ({','.join('?' * len(ids))})", ids)}
+        ids = [i for i in ids if i in found]
+        if mode == "start":
+            try:
+                first = float(start)
+            except ValueError:
+                return back(dest, "Type the number to start from.")
+            if first < 0 or first > 1_000_000:
+                return back(dest, "Pick a start number between 0 and 1,000,000.")
+            new = [first + n for n in range(len(ids))]
+        else:                                   # the same numbers, handed out in the new order
+            have = sorted(n for n in found.values() if n is not None)
+            top = max([n for n in (r[0] for r in c.execute("SELECT number FROM channels WHERE number IS NOT NULL"))] or [0])
+            extra = [math.floor(top) + 1 + n for n in range(len(ids) - len(have))]
+            new = have + extra
+        for cid, num in zip(ids, new):
+            c.execute("UPDATE channels SET number=? WHERE id=?", (num, cid))
+        clash = c.execute(f"""SELECT COUNT(*) FROM channels WHERE enabled=1 AND number IN ({','.join('?' * len(new))})
+                              AND id NOT IN ({','.join('?' * len(ids))})""", list(new) + ids).fetchone()[0] if ids else 0
+    msg = f"Saved the order of {len(ids)} channels."
+    if clash:
+        msg += (f" {clash} other switched-on channel{'s have' if clash != 1 else ' has'} the same number as one of these"
+                f" ({_fmt_num(min(new))}–{_fmt_num(max(new))}); change one of them on the Channels page.")
+    return back(dest, msg)
+
+
+def _fmt_num(n):
+    return str(int(n)) if float(n).is_integer() else str(n)
+
+
+# ---------------------------------------------------------------- line-ups (Sky Q, Virgin, Freeview...) from Plex
+
+def _lineup_scopes(c):
+    out = [(f"p:{p['id']}", f"Server: {p['name']}") for p in c.execute("SELECT id, name FROM profiles ORDER BY name")]
+    out += [(f"g:{g[0]}", f"Group: {g[0] or '(no group)'}") for g in c.execute(
+        "SELECT coalesce(group_title,''), SUM(enabled) FROM channels GROUP BY 1 HAVING SUM(enabled)>0 ORDER BY 1 COLLATE NOCASE")]
+    return out + [("all", "All switched-on channels")]
+
+
+@app.get("/channels/lineups", response_class=HTMLResponse)
+def lineups_page(request: Request, lineup: int = 0, scope: str = "", country: str = "", postcode: str = "", find: int = 0):
+    found, err = [], ""
+    if find:
+        try:
+            found = lineups.find(country or "gbr", postcode)
+            if not found:
+                err = "Plex has no line-ups for that country and postcode."
+        except Exception as e:                      # noqa: BLE001 - shown to the user
+            err = str(e) if isinstance(e, ValueError) else f"Couldn't reach Plex ({type(e).__name__})."
+    elif not country:
+        country, pc = lineups.plex_dvr_area() if vod.plex_settings()[1] else ("", "")
+        postcode = postcode or pc
+    with db.conn() as c:
+        saved = c.execute("""SELECT l.*, (SELECT COUNT(*) FROM lineup_channels x WHERE x.lineup_id=l.id AND x.radio=0) AS n
+                             FROM lineups l ORDER BY title""").fetchall()
+        scopes = _lineup_scopes(c)
+        scope = scope or scopes[0][0]
+        rows, missing, cur = [], [], None
+        if lineup:
+            cur = c.execute("SELECT * FROM lineups WHERE id=?", (lineup,)).fetchone()
+        if cur:
+            rows, missing = lineups.plan(cur["id"], lineups.scope_channels(c, scope))
+        undo = bool(db.get_setting("lineup_undo"))
+    matched = [r for r in rows if r["new"] is not None]
+    top = max([r["new"] for r in matched] or [0])
+    rest_from = int(top // 1000 + 1) * 1000 + 1 if matched else 1
+    return page(request, "lineups.html", saved=saved, found=found, err=err, country=country or "gbr", postcode=postcode,
+                scopes=scopes, scope=scope, cur=cur, rows=rows, missing=missing, matched=len(matched),
+                rest_from=rest_from, undo=undo, plex_ready=bool(vod.plex_settings()[1]))
+
+
+@app.post("/channels/lineups/get")
+def lineups_get(uri: str = Form(...), title: str = Form(...), country: str = Form("")):
+    try:
+        lid = lineups.load(uri, title, country)
+    except Exception as e:                          # noqa: BLE001
+        return back("/channels/lineups", str(e) if isinstance(e, ValueError) else f"Couldn't fetch the line-up ({type(e).__name__}).")
+    return back(f"/channels/lineups?lineup={lid}", f"Saved {title}. Pick which channels to match, then check the list.")
+
+
+@app.post("/channels/lineups/{lid}/delete")
+def lineups_delete(lid: int):
+    with db.conn() as c:
+        c.execute("DELETE FROM lineup_channels WHERE lineup_id=?", (lid,))
+        c.execute("DELETE FROM lineups WHERE id=?", (lid,))
+    return back("/channels/lineups", "Line-up removed. Your channel numbers are unchanged.")
+
+
+@app.post("/channels/lineups/{lid}/refresh")
+def lineups_refresh(lid: int, scope: str = Form("")):
+    with db.conn() as c:
+        row = c.execute("SELECT * FROM lineups WHERE id=?", (lid,)).fetchone()
+    if not row:
+        return back("/channels/lineups", "That line-up has gone.")
+    try:
+        lineups.load(row["uri"], row["title"], row["country"])
+    except Exception as e:                          # noqa: BLE001
+        return back(f"/channels/lineups?lineup={lid}", str(e) if isinstance(e, ValueError) else f"Couldn't reach Plex ({type(e).__name__}).")
+    return back(f"/channels/lineups?lineup={lid}&scope={quote(scope)}", "Updated from Plex.")
+
+
+@app.post("/channels/lineups/{lid}/apply")
+async def lineups_apply(lid: int, request: Request):
+    form = await request.form()
+    scope = str(form.get("scope", ""))
+    dest = f"/channels/lineups?lineup={lid}&scope={quote(scope)}"
+    with db.conn() as c:
+        chans = {ch["id"]: ch for ch in lineups.scope_channels(c, scope)}
+    new = {}
+    for cid in chans:
+        if form.get(f"use_{cid}"):
+            try:
+                n = float(str(form.get(f"n_{cid}", "")).strip())
+            except ValueError:
+                continue
+            if 0 <= n <= 1_000_000:
+                new[cid] = n
+    if form.get("rest") == "move":
+        try:
+            nxt = float(str(form.get("rest_from", "")).strip())
+        except ValueError:
+            return back(dest, "Type the number to start the other channels from.")
+        for cid, ch in chans.items():               # already in their current order
+            if cid not in new:
+                new[cid] = nxt
+                nxt += 1
+    if not new:
+        return back(dest, "Nothing ticked, nothing changed.")
+    db.set_setting("lineup_undo", json.dumps({str(cid): chans[cid]["number"] for cid in new}))
+    with db.conn() as c:
+        for cid, n in new.items():
+            c.execute("UPDATE channels SET number=? WHERE id=?", (n, cid))
+        nums = list(new.values())
+        clash = c.execute(f"""SELECT COUNT(*) FROM channels WHERE enabled=1 AND number IN ({','.join('?' * len(nums))})
+                              AND id NOT IN ({','.join('?' * len(new))})""", nums + list(new)).fetchone()[0]
+    msg = f"Renumbered {len(new)} channels."
+    if clash:
+        msg += (f" {clash} other switched-on channel{'s' if clash != 1 else ''} now share{'' if clash != 1 else 's'} a number with one of these."
+                " That's fine if they're on a different server; otherwise the server gives the later one a spare number."
+                " To avoid it, choose \"Number the other channels from\" and save again.")
+    return back(dest, msg + " Undo is at the top of the page.")
+
+
+@app.post("/channels/lineups/undo")
+def lineups_undo(back_to: str = Form("/channels/lineups")):
+    old = json.loads(db.get_setting("lineup_undo") or "{}")
+    with db.conn() as c:
+        for cid, n in old.items():
+            c.execute("UPDATE channels SET number=? WHERE id=?", (n, int(cid)))
+    db.set_setting("lineup_undo", "")
+    return back(_safe_next(back_to if back_to.startswith("/channels/lineups") else "/channels/lineups"),
+                f"Put back the old numbers of {len(old)} channels.")
 
 
 @app.get("/channels/{cid}", response_class=HTMLResponse)

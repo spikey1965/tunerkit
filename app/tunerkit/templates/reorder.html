@@ -1,0 +1,33 @@
+{% extends "base.html" %}{% block title %}Reorder channels{% endblock %}{% block body %}
+<div class="tvg-bar"><h1>Reorder channels</h1><a class="btn" href="/channels">← Channels</a></div>
+<p class="small mut">Drag channels into the order you want, or use the arrows. Nothing changes until you press <b>Save order</b>. The order is used everywhere: the TV guide, the player, Plex, Jellyfin and playlists. Only switched-on channels are listed.</p>
+{% if groups|length > 1 %}<form method="get" action="/channels/reorder" class="row card">
+<label>Group<select name="group">{% for g in groups %}<option value="{{ g.group_title }}" {{ 'selected' if not all_groups and g.group_title == group }}>{{ g.group_title or '(no group)' }} ({{ g.on_n }})</option>{% endfor %}</select></label>
+<button>Show</button>
+<a class="btn ghost" href="/channels/reorder?all_groups=1">All groups together</a></form>{% endif %}
+{% if too_many %}<div class="card warn">Only the first {{ rows|length }} are shown. Pick a group to reorder the rest.</div>{% endif %}
+{% if rows %}
+<form method="post" action="/channels/reorder" id="reorder-form" class="card">
+<input type="hidden" name="order" id="reorder-order" value="{{ rows|map(attribute='id')|join(',') }}">
+<input type="hidden" name="group" value="{{ group }}"><input type="hidden" name="all_groups" value="{{ all_groups }}">
+<div class="row" style="align-items:center;margin-bottom:10px">
+<span class="small mut">Quick sort:</span>
+<button type="button" data-sort="az">A to Z</button>
+<button type="button" data-sort="za">Z to A</button>
+{% if favs %}<button type="button" data-sort="fav">Favourites first</button>{% endif %}
+<button type="button" data-sort="undo">Undo changes</button>
+<span class="small mut" id="reorder-status"></span></div>
+<ol class="reorder" id="reorder-list">
+{% for ch in rows %}<li draggable="true" data-id="{{ ch.id }}" data-name="{{ ch.name|lower }}" data-fav="{{ 1 if ch.id in favs else 0 }}" data-pos="{{ loop.index0 }}">
+<span class="ro-grip" aria-hidden="true">⋮⋮</span><span class="ro-num">{{ ch.number|num if ch.number is not none else '–' }}</span>
+{% if ch.logo %}<img src="{{ ch.logo }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="ro-nologo"></span>{% endif %}
+<span class="ro-name">{{ ch.name }}{% if ch.id in favs %} <span title="Favourite">★</span>{% endif %}{% if all_groups and ch.group_title %} <span class="small mut">{{ ch.group_title }}</span>{% endif %}</span>
+<span class="ro-btns"><button type="button" data-move="top" title="Move to the top">⤒</button><button type="button" data-move="up" title="Move up" aria-label="Move up">▲</button><button type="button" data-move="down" title="Move down" aria-label="Move down">▼</button><button type="button" data-move="bottom" title="Move to the bottom">⤓</button></span></li>
+{% endfor %}</ol>
+<div class="ro-save">
+<label><input type="radio" name="mode" value="keep" checked> Keep their numbers, just change which channel has which</label>
+<label><input type="radio" name="mode" value="start"> Number them from <input name="start" type="number" min="0" step="1" placeholder="{{ (rows[0].number|num) if rows[0].number is not none else 1 }}"></label>
+<button class="primary">Save order</button></div>
+</form>
+{% else %}<div class="card mut">No switched-on channels here. Switch some on in <a href="/channels">Channels</a> first.</div>{% endif %}
+{% endblock %}

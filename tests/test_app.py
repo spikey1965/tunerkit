@@ -1,4 +1,5 @@
 import asyncio
+import time
 import gzip
 
 import httpx
@@ -6,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import FIX
-from tunerkit import catalog, config, db, main
+from tunerkit import auth, catalog, config, db, main
 from tunerkit.proxy import manager
 
 
@@ -139,6 +140,8 @@ def test_login_flow(client, monkeypatch):
     assert r.headers["location"] == "/setup"
     assert client.post("/setup", data={"username": "admin", "password": "short", "password2": "short"}).status_code == 200
     client.post("/setup", data={"username": "admin", "password": "a-long-password", "password2": "a-long-password"})
+    assert client.get("/", follow_redirects=False).status_code == 200            # signed straight in after setup
+    client.post("/logout")
     assert client.get("/", follow_redirects=False).headers["location"].startswith("/login")
     assert "Wrong" in client.post("/login", data={"username": "admin", "password": "nope"}).text
     r = client.post("/login", data={"username": "admin", "password": "a-long-password", "next": "/\\evil.example"},
@@ -498,3 +501,163 @@ def test_settings_password_and_backup(client, monkeypatch):
     name = r.text.split("Backed up to ")[1].split(".db")[0] + ".db"
     assert client.get(f"/settings/backup/{name}").content[:15] == b"SQLite format 3"
     assert client.get("/settings/backup/..%2Ftunerkit.db").status_code == 404
+
+
+def _nums():
+    with db.conn() as c:
+        return {r["name"]: r["number"] for r in c.execute("SELECT name, number FROM channels WHERE enabled=1")}
+
+
+def test_reorder_keeps_numbers(client):
+    with db.conn() as c:
+        rows = c.execute("SELECT id, name FROM channels WHERE enabled=1 ORDER BY name").fetchall()
+        for n, r in enumerate(rows):
+            c.execute("UPDATE channels SET number=?, group_title='UK' WHERE id=?", (n + 1, r["id"]))
+    r = client.get("/channels/reorder")
+    assert r.status_code == 200 and 'id="reorder-list"' in r.text and "BBC One" in r.text
+    ids = [r["id"] for r in rows][::-1]                       # reversed
+    r = client.post("/channels/reorder", data={"order": ",".join(map(str, ids)), "mode": "keep", "group": "UK"})
+    assert "Saved the order of 3 channels" in r.text
+    names = [r["name"] for r in rows]
+    assert _nums() == {names[2]: 1, names[1]: 2, names[0]: 3}  # same numbers, new order
+
+
+def test_reorder_number_from(client):
+    with db.conn() as c:
+        ids = [r[0] for r in c.execute("SELECT id FROM channels WHERE enabled=1 ORDER BY name")]
+        c.execute("UPDATE channels SET number=101 WHERE enabled=0 AND id=(SELECT min(id) FROM channels WHERE enabled=0)")
+        c.execute("UPDATE channels SET enabled=1 WHERE number=101")
+    r = client.post("/channels/reorder", data={"order": ",".join(map(str, ids)), "mode": "start", "start": "100", "all_groups": "1"})
+    assert "Saved the order of 3" in r.text and "1 other switched-on channel has the same number" in r.text
+    with db.conn() as c:
+        assert [c.execute("SELECT number FROM channels WHERE id=?", (i,)).fetchone()[0] for i in ids] == [100, 101, 102]
+    assert "Type the number" in client.post("/channels/reorder", data={"order": str(ids[0]), "mode": "start", "start": "x"}).text
+
+
+def test_reorder_unnumbered_and_bad_input(client):
+    with db.conn() as c:
+        c.execute("UPDATE channels SET number=NULL")
+        c.execute("UPDATE channels SET number=50 WHERE id=(SELECT min(id) FROM channels WHERE enabled=0)")
+        ids = [r[0] for r in c.execute("SELECT id FROM channels WHERE enabled=1 ORDER BY name")]
+    client.post("/channels/reorder", data={"order": ",".join(map(str, ids)), "mode": "keep", "all_groups": "1"})
+    with db.conn() as c:                                       # no numbers to swap: placed after the highest number in use
+        assert [c.execute("SELECT number FROM channels WHERE id=?", (i,)).fetchone()[0] for i in ids] == [51, 52, 53]
+    assert "Nothing to save" in client.post("/channels/reorder", data={"order": f"{ids[0]},{ids[0]}"}).text
+    assert client.get("/channels/reorder?group=nonsense").status_code == 200
+
+
+PLEX_LINEUP = {"MediaContainer": {"Lineup": [{"uuid": "lineup://x/abc#Sky", "Channel": [
+    {"channelVcn": "101", "title": "BBC One South HD", "callSign": "BBC1", "hd": True},
+    {"channelVcn": "0101", "title": "BBC Radio 1", "callSign": "R1"},
+    {"channelVcn": "103", "title": "ITV Meridian South HD", "callSign": "ITV"},
+    {"channelVcn": "104", "title": "Channel 4 HD", "callSign": "C4"},
+    {"channelVcn": "105", "title": "Channel 5 HD", "callSign": "C5"},
+    {"channelVcn": "406", "title": "Sky Sports 1", "callSign": "SS1"},
+    {"channelVcn": "968", "title": "BBC One Wales HD", "callSign": "BBC1W"},
+    {"channelVcn": "004", "title": "Channel 4", "callSign": "C4SD"},
+    {"channelVcn": "001", "title": "BBC1", "callSign": "BBC1SD"}]}]}}
+
+
+def _fake_plex(monkeypatch):
+    def plex(req):
+        p = req.url.path
+        if p == "/livetv/epg/countries":
+            return httpx.Response(200, json={"MediaContainer": {"Country": [{"code": "gbr", "title": "UK", "key": "gbr/tv.plex.providers.epg.cloud/lineups"}]}})
+        if p.endswith("/lineups"):
+            assert req.url.params["postalCode"] == "SW1A"
+            return httpx.Response(200, json={"MediaContainer": {"Lineup": [{"title": "Sky Q (6 channels)", "uuid": "lineup://x/abc#Sky"}]}})
+        if p == "/livetv/epg/lineupchannels":
+            return httpx.Response(200, json=PLEX_LINEUP)
+        if p == "/livetv/dvrs":
+            return httpx.Response(200, json={"MediaContainer": {"Dvr": [{"country": "gbr", "postalCode": "SW1A"}]}})
+        return httpx.Response(404)
+    monkeypatch.setattr(catalog, "http_transport", httpx.MockTransport(plex))
+    db.set_setting("plex_url", "http://plex.invalid:32400")
+    db.set_setting("plex_token", "tok")
+
+
+def test_lineups_match_apply_undo(client, monkeypatch):
+    _fake_plex(monkeypatch)
+    with db.conn() as c:
+        c.execute("UPDATE channels SET enabled=0")
+        for n, (name, num) in enumerate([("BBC One", 1), ("UK: BBC One FHD", 2), ("ITV1", 3), ("Channel 4", 4),
+                                         ("Sky Sports 2", 5), ("Dave", 6)]):
+            c.execute("INSERT INTO channels(name, number, enabled, group_title, created) VALUES(?,?,1,'UK',0)", (name, num))
+    r = client.get("/channels/lineups")
+    assert r.status_code == 200 and 'value="SW1A"' in r.text           # postcode from Plex's DVR
+    r = client.get("/channels/lineups?find=1&country=gbr&postcode=SW1A")
+    assert "Sky Q (6 channels)" in r.text
+    r = client.post("/channels/lineups/get", data={"uri": "lineup://x/abc#Sky", "title": "Sky Q (6 channels)", "country": "gbr"})
+    assert "Saved Sky Q" in r.text
+    with db.conn() as c:
+        lid = c.execute("SELECT id FROM lineups").fetchone()[0]
+        ids = {r["name"]: r["id"] for r in c.execute("SELECT id, name FROM channels WHERE enabled=1")}
+    r = client.get(f"/channels/lineups?lineup={lid}&scope=g:UK")
+    assert "<b>4</b> of your 6" in r.text and f'name="n_{ids["UK: BBC One FHD"]}" value="1.1"' in r.text
+    assert f'name="n_{ids["Channel 4"]}" value="4"' in r.text             # Freeview-style 004 is TV, and the lowest number wins
+    assert "Sky Sports 1" in r.text.split("you don't have")[1]           # Sky Sports 2 never matched to 1
+    form = {"scope": "g:UK"}
+    for name in ("BBC One", "UK: BBC One FHD", "ITV1", "Channel 4"):
+        form[f"use_{ids[name]}"] = "1"
+    form.update({f"n_{ids['BBC One']}": "101", f"n_{ids['UK: BBC One FHD']}": "101.1", f"n_{ids['ITV1']}": "103",
+                 f"n_{ids['Channel 4']}": "4", "rest": "move", "rest_from": "1001"})
+    r = client.post(f"/channels/lineups/{lid}/apply", data=form)
+    assert "Renumbered 6 channels" in r.text
+    with db.conn() as c:
+        got = {r["name"]: r["number"] for r in c.execute("SELECT name, number FROM channels WHERE enabled=1")}
+    assert got == {"BBC One": 101, "UK: BBC One FHD": 101.1, "ITV1": 103, "Channel 4": 4, "Sky Sports 2": 1001, "Dave": 1002}
+    r = client.post("/channels/lineups/undo", data={"back_to": f"/channels/lineups?lineup={lid}"})
+    assert "old numbers of 6" in r.text
+    with db.conn() as c:
+        assert {r["name"]: r["number"] for r in c.execute("SELECT name, number FROM channels WHERE enabled=1")}["Dave"] == 6
+    client.post(f"/channels/lineups/{lid}/delete")
+    with db.conn() as c:
+        assert c.execute("SELECT COUNT(*) FROM lineup_channels").fetchone()[0] == 0
+
+
+def test_lineups_need_plex(client):
+    assert "Add Plex" in client.get("/channels/lineups").text
+    r = client.get("/channels/lineups?find=1&country=gbr&postcode=X")
+    assert "Settings page first" in r.text
+
+
+def test_quick_setup(data, guide_file, monkeypatch):
+    monkeypatch.setattr(config, "AUTH", True)
+    with TestClient(main.app) as cl:
+        r = cl.get("/", follow_redirects=False)
+        assert r.headers["location"] == "/setup"
+        r = cl.post("/setup", data={"username": "admin", "password": "longpassword1", "password2": "longpassword1"},
+                    follow_redirects=False)
+        assert r.headers["location"].startswith("/start") and auth.COOKIE in r.cookies     # signed straight in
+        assert "Quick setup" in cl.get("/start").text
+        assert "Paste your M3U link" in cl.post("/start/source", data={"kind": "m3u"}).text
+        r = cl.post("/start/source", data={"kind": "m3u", "url": str(FIX / "sample.m3u"), "max_streams": "2"})
+        assert "Loading your channels" in r.text
+        assert 'http-equiv="refresh"' in cl.get("/start?step=2").text          # waits for the channels to load
+        catalog.refresh_source(1)                  # what the background job does
+        main.queued.clear()
+        with db.conn() as c:
+            src = c.execute("SELECT * FROM sources").fetchone()
+            assert src["max_streams"] == 2 and src["last_refresh"]
+            group = c.execute("SELECT group_title FROM channels WHERE group_title!='' LIMIT 1").fetchone()[0]
+        r = cl.post("/start/guide", data={"url": str(guide_file)})
+        assert "Guide added" in r.text
+        r = cl.get("/start?step=3")
+        assert f'value="{group}"' in r.text
+        r = cl.post("/start/groups", data={"g": [group]})
+        assert "Switched on" in r.text and "step=4" in str(r.url)
+        with db.conn() as c:
+            assert c.execute("SELECT COUNT(*) FROM channels WHERE enabled=1 AND group_title!=?", (group,)).fetchone()[0] == 0
+        _fake_plex(monkeypatch)
+        db.set_setting("plex_token", "")
+        r = cl.post("/start/server", data={"kind": "plex", "name": "", "plex_url": "plex.invalid:32400", "plex_token": "tok"})
+        assert "/hdhr/" in r.text and "Set up Plex DVR" in r.text
+        assert db.get_setting("plex_url") == "http://plex.invalid:32400" and db.get_setting("plex_token") == "tok"
+        with db.conn() as c:
+            pid = c.execute("SELECT id, name FROM profiles").fetchone()
+        assert pid["name"] == "Plex"
+        r = cl.get("/start?step=5")
+        assert 'value="SW1A"' in r.text and "Sky Q (6 channels)" in r.text
+        r = cl.post("/start/lineup", data={"pick": "0", "uri_0": "lineup://x/abc#Sky", "title_0": "Sky Q (6 channels)",
+                                           "country": "gbr", "pid": str(pid["id"])})
+        assert "Saved Sky Q" in r.text and f"scope=p%3A{pid['id']}" in str(r.url)

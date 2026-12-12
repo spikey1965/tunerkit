@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 (beta)
+- Quick setup: creating the login now signs you in and opens a five-step setup: IPTV (Xtream login or M3U link and how many connections your plan has; an Xtream login adds the provider's guide too), TV guide, channel groups to switch on, media server (Plex, Jellyfin, Emby or another player, with the exact addresses to paste), and channel numbers. Every step can be skipped. Reopen it from Settings or the empty dashboard.
+- Channel line-ups (Channels → Line-ups): Sky Q, Virgin, Freeview, Freesat, EE TV, TalkTalk and more in the UK, and the cable, satellite and antenna line-ups for a US ZIP code (also Canada, Ireland, Australia), fetched from Plex's TV guide service with your Plex address and token. Your channels are matched by name (regional names, HD/FHD tags, BBC1 or BBC One...), you check and edit the list, then renumber. Extra copies of a channel get .1, .2 after it; near matches and copies start unticked. The other channels can keep their numbers or be numbered after the line-up. One-step undo.
+- Reorder (Channels → Reorder): drag switched-on channels into order, or use ▲ ▼ and to top / to bottom; quick sorts A to Z, Z to A, favourites first. Saving either swaps the channels' own numbers or numbers them from a start number.
+- See-through buttons on light pages (Clear finished, Reset, Copy link) are readable again.
+
 ## 0.3.0 (beta)
 - Films and series: from Xtream Codes logins (films, series and episodes) and from playlists that list film or episode files (.mp4, .mkv, /movie/ and /series/ addresses; "Show S01E02" names become series). They get their own Films and Series pages with posters, categories, search and sorting, instead of becoming channels. Names are cleaned of release tags, and a title the source lists several times is shown once. Settings switch to hide them.
 - Browser player for films and episodes with seeking and the next episode; a VLC link for formats browsers can't play. A film counts as one of the source's connections and shows under "Playing now".

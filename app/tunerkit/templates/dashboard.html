@@ -1,7 +1,9 @@
 {% extends "base.html" %}{% block title %}Dashboard{% endblock %}{% block body %}
 <h1>Dashboard</h1>
 {% if not stats.sources %}
-<div class="card"><h2 style="margin-top:0">Get started</h2><ol>
+<div class="card"><h2 style="margin-top:0">Get started</h2>
+<p><a class="btn primary" href="/start">Start Quick setup</a> <span class="mut">Five short steps: your IPTV, TV guide, channels, media server and channel numbers.</span></p>
+<p class="small mut">Or do it by hand:</p><ol>
 <li><a href="/sources">Add a source</a>: an M3U playlist or an Xtream Codes login.</li>
 <li><a href="/epg">Add guide data</a> (XMLTV). Xtream sources can add their own guide for you.</li>
 <li><a href="/channels">Switch on the channels</a> you want, a whole group at a time if you like.</li>
