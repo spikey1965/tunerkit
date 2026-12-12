@@ -11,6 +11,18 @@
 <td style="white-space:nowrap">{% if r.status in ('scheduled','recording') %}<form method="post" action="/recordings/{{ r.id }}/cancel" class="inline"><button data-confirm="{{ 'Stop this recording now?' if r.status == 'recording' else 'Cancel this recording?' }}">{{ 'Stop' if r.status == 'recording' else 'Cancel' }}</button></form>
 {% else %}<form method="post" action="/recordings/{{ r.id }}/delete" class="inline"><button>Remove</button></form>{% if r.path and r.bytes %}<form method="post" action="/recordings/{{ r.id }}/delete" class="inline"><input type="hidden" name="delete_file" value="1"><button class="danger" data-confirm="Delete the recorded file too?">Delete file</button></form>{% endif %}{% endif %}</td></tr>
 {% else %}<tr><td colspan="5" class="mut">Nothing recorded or booked yet. Find a show in the <a href="/guide">TV Guide</a> and click Record.</td></tr>{% endfor %}</tbody></table></div>
+{% if dls %}<h2 id="downloads">Downloads</h2>
+<div class="card"><table><thead><tr><th>Film or episode</th><th>Status</th><th>Progress</th><th></th></tr></thead><tbody>
+{% for d in dls %}<tr><td><b>{{ d.title or '(gone from the source)' }}</b>{% if d.kind == 'e' and d.episode %} <span class="mut">S{{ '%02d'|format(d.season) }}E{{ '%02d'|format(d.episode) }}</span>{% elif d.year %} <span class="mut">({{ d.year }})</span>{% endif %}
+<div class="small mut">{{ d.path }}</div></td>
+<td>{% if d.status == 'downloading' %}<span class="ok">⬇ downloading</span>{% elif d.status == 'paused' %}<span class="warn">paused</span>{% elif d.status == 'queued' %}<span class="pill on">queued</span>{% elif d.status == 'done' %}<span class="ok">✓ done</span>{% elif d.status == 'failed' %}<span class="bad">failed</span>{% else %}<span class="mut">{{ d.status }}</span>{% endif %}
+{% if d.error %}<div class="small mut">{{ d.error }}</div>{% endif %}</td>
+<td class="small" style="white-space:nowrap">{% if d.total %}<progress max="{{ d.total }}" value="{{ d.bytes }}"></progress> {{ (100 * d.bytes / d.total)|round|int }}%<div class="mut">{{ (d.bytes / 1e9)|round(2) }} of {{ (d.total / 1e9)|round(2) }} GB</div>{% elif d.bytes %}{{ (d.bytes / 1e9)|round(2) }} GB{% endif %}</td>
+<td style="white-space:nowrap">{% if d.status == 'failed' or d.status == 'cancelled' %}<form method="post" action="/downloads/{{ d.id }}/retry" class="inline"><button>Retry</button></form>{% endif %}
+{% if d.status != 'cancelled' %}<form method="post" action="/downloads/{{ d.id }}/cancel" class="inline"><button{% if d.status != 'done' %} data-confirm="Cancel this download? The part already downloaded is deleted."{% endif %}>{{ 'Remove from list' if d.status == 'done' else 'Cancel' }}</button></form>{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+<form method="post" action="/downloads/clear" style="margin-top:10px"><button class="ghost">Clear finished, failed and cancelled</button> <span class="small mut">Downloaded files stay in the folder.</span></form></div>
+{% endif %}
 <h2>Series recordings</h2>
 <div class="card"><table>{% for r in rules %}<tr><td><b>{{ r.title }}</b></td><td>{{ r.channel_name }}</td><td><form method="post" action="/recordings/rules/{{ r.id }}/delete" class="inline"><button data-confirm="Stop recording every episode? Upcoming bookings are cancelled; finished recordings are kept.">Stop series</button></form></td></tr>
 {% else %}<tr><td class="mut">None. On a show's page, click "Record every episode".</td></tr>{% endfor %}</table></div>

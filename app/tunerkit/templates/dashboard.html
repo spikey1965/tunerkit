@@ -16,10 +16,11 @@
 </div>
 
 <h2>Playing now</h2>
-<div class="card"><table><thead><tr><th>Channel</th><th>From</th><th>Mode</th><th>Viewers</th><th>For</th><th>Rate</th></tr></thead>
+<div class="card"><table><thead><tr><th>Channel</th><th>From</th><th>Mode</th><th>Viewers</th><th>For</th><th>Rate</th><th></th></tr></thead>
 <tbody id="sessions">{% for s in sessions %}<tr><td>{{ s.channel }}</td><td>{{ s.source }} · {{ s.stream }}</td><td>{{ s.mode }}</td>
-<td>{{ s.viewers|join(', ') }}</td><td>{{ (s.seconds / 60)|round|int }} min</td><td>{{ s.kbps }} kbit/s</td></tr>
-{% else %}<tr><td colspan="6" class="mut">Nothing playing.</td></tr>{% endfor %}</tbody></table></div>
+<td>{{ s.viewers|join(', ') }}</td><td>{{ (s.seconds / 60)|round|int }} min</td><td>{{ s.kbps }} kbit/s</td>
+<td>{% if s.mode == 'Plex share' %}<form method="post" action="/sessions/share-stop" class="inline"><input type="hidden" name="source_id" value="{{ s.source_id }}"><input type="hidden" name="item" value="{{ s.item }}"><button title="Free this connection now">Stop</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="7" class="mut">Nothing playing.</td></tr>{% endfor %}</tbody></table></div>
 
 <h2>Sources and guide data</h2>
 <div class="card"><table><thead><tr><th>Name</th><th>Type</th><th>Items</th><th>Last refresh</th><th>Status</th></tr></thead><tbody>

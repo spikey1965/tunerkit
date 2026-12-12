@@ -1,6 +1,7 @@
 """Tunerkit web app: management UI, outputs for media servers, stream proxy, refresh scheduler."""
 import asyncio
 import collections
+import html
 import logging
 import math
 import re
@@ -10,13 +11,15 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
+import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from starlette.background import BackgroundTask
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
                                StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import auth, catalog, config, db, outputs, recorder, tvguide
+from . import auth, catalog, config, db, downloads, outputs, recorder, tvguide, vod
 from .parsers import xtream
 from .proxy import NoStream, manager
 from .redact import redact
@@ -66,17 +69,57 @@ def enqueue(kind, item_id):
 async def worker():
     while True:
         kind, item_id = await jobs.get()
+        queued.discard((kind, item_id))      # asked again while it runs: it runs again afterwards
         running["job"] = (kind, item_id)
+        if kind == "vodlib" and _plex_state["sig"] is None and vod.share_on():
+            try:
+                _plex_state["sig"] = await asyncio.to_thread(vod.share_signature)   # what Plex has seen so far
+            except Exception:
+                pass
         try:
             fn = {"source": catalog.refresh_source, "epg": catalog.refresh_epg,
-                  "automap": lambda _: f"{_automap()} channels matched to guide"}[kind]
+                  "automap": lambda _: f"{_automap()} channels matched to guide",
+                  "vodlib": lambda _: vod.sync_library()}[kind]
             msg = await asyncio.to_thread(fn, item_id)
             job_log.appendleft((time.time(), kind, item_id, True, msg))
+            if kind == "source" and vod.library_on():
+                enqueue("vodlib", 0)          # films or episodes may have come or gone
+            if kind == "vodlib":
+                await _plex_after_change()
         except Exception as e:
             job_log.appendleft((time.time(), kind, item_id, False, redact(str(e))[:300]))
         finally:
             running.pop("job", None)
-            queued.discard((kind, item_id))
+
+
+_plex_state = {"sig": None, "task": None, "last": ""}
+PLEX_SCAN_DELAY = 45      # rclone keeps a folder listing for 30 s
+
+
+async def _plex_after_change():
+    """When files came or went in the share, ask Plex to rescan (after rclone has seen the change)."""
+    if not vod.share_on() or not all(vod.plex_settings()[:2]):
+        return
+    sig = await asyncio.to_thread(vod.share_signature)
+    if _plex_state["sig"] is None:        # first look after a start: remember it, Plex already scans at its own start
+        _plex_state["sig"] = sig
+        return
+    if sig == _plex_state["sig"]:
+        return
+    _plex_state["sig"] = sig
+
+    async def later():
+        await asyncio.sleep(PLEX_SCAN_DELAY)
+        try:
+            msg = await asyncio.to_thread(vod.plex_scan)
+            job_log.appendleft((time.time(), "plexscan", 0, True, msg))
+        except Exception as e:
+            msg = "Plex rescan failed: " + redact(str(e) or type(e).__name__)[:200]
+            job_log.appendleft((time.time(), "plexscan", 0, False, msg))
+        _plex_state["last"] = msg
+    if _plex_state["task"] and not _plex_state["task"].done():
+        _plex_state["task"].cancel()      # one scan after the last change is enough
+    _plex_state["task"] = asyncio.create_task(later())
 
 
 def _automap():
@@ -103,7 +146,8 @@ async def lifespan(app):
     db.init()
     db.load_config()
     await manager.start()
-    tasks = [asyncio.create_task(worker()), asyncio.create_task(scheduler()), asyncio.create_task(recorder.loop())]
+    tasks = [asyncio.create_task(worker()), asyncio.create_task(scheduler()), asyncio.create_task(recorder.loop()),
+             asyncio.create_task(downloads.loop())]
     yield
     for t in tasks:
         t.cancel()
@@ -114,7 +158,7 @@ async def lifespan(app):
 app = FastAPI(title="Tunerkit", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
-OPEN = ("/o/", "/s/", "/hdhr/", "/static/", "/l/")
+OPEN = ("/o/", "/s/", "/hdhr/", "/static/", "/l/", "/v/", "/vfs/")
 OPEN_EXACT = ("/login", "/setup", "/health")
 
 
@@ -153,9 +197,16 @@ def base_url(request: Request):
     return f"{request.url.scheme}://{request.headers.get('host') or request.url.netloc}"
 
 
+def _vod_menu():
+    if not vod.enabled():
+        return ()
+    with db.conn() as c:
+        return tuple(k for k in ("film", "series") if c.execute("SELECT 1 FROM vod_titles WHERE kind=? LIMIT 1", (k,)).fetchone())
+
+
 def page(request, name, **ctx):
     ctx.update(request=request, user=request.state.user, auth_on=config.AUTH, flash=request.query_params.get("msg"),
-               watching=sum(1 for s in manager.info() if s["viewers"]))
+               watching=sum(1 for s in manager.info() if s["viewers"]) + len(vod.usage.info()), vod_menu=_vod_menu())
     return templates.TemplateResponse(request, name, ctx)
 
 
@@ -252,6 +303,9 @@ def settings_page(request: Request, err: str = "", bad: str = ""):
     with db.conn() as c:
         saved = {r["key"][4:]: r["value"] for r in c.execute("SELECT key, value FROM settings WHERE key LIKE 'cfg.%'")}
         merge = catalog.db_setting(c, "auto_merge", "1") == "1"
+        vod_on = vod.enabled(c)
+        vod_counts = dict(c.execute("SELECT kind, COUNT(*) FROM vod_titles GROUP BY kind").fetchall())
+        vod_lib = c.execute("SELECT COUNT(*) FROM vod_titles WHERE in_library=1").fetchone()[0]
     rows = [dict(section=sec, name=n, label=lab, help=h, unit=u, value=config.show(n),
                  default=config.show(n, config.ENV_DEFAULTS[n]), changed=n in saved) for sec, n, lab, h, u in SETTING_INFO]
     bdir = config.DATA / "backups"
@@ -261,6 +315,8 @@ def settings_page(request: Request, err: str = "", bad: str = ""):
              ("Port", str(config.PORT)),
              ("Data folder", str(config.DATA)),
              ("Recordings folder", str(config.RECORDINGS) if config.RECORDINGS else "Off (set TK_RECORDINGS to switch recording on)"),
+             ("Films and series library", str(config.VOD_LIBRARY) if config.VOD_LIBRARY
+              else "Off (set TK_VOD_LIBRARY to a folder Jellyfin or Emby can read)"),
              ("ffmpeg", config.FFMPEG),
              ("Version", config.VERSION)]
     sections = []
@@ -268,7 +324,11 @@ def settings_page(request: Request, err: str = "", bad: str = ""):
         if not sections or sections[-1][0] != r["section"]:
             sections.append((r["section"], []))
         sections[-1][1].append(r)
-    return page(request, "settings.html", rows=rows, sections=sections, merge=merge, backups=backups, fixed=fixed, bad=bad,
+    return page(request, "settings.html", rows=rows, sections=sections, merge=merge, vod_on=vod_on, vod_counts=vod_counts,
+                vod_lib=vod_lib, vod_library=bool(config.VOD_LIBRARY), vod_share=vod.share_on(),
+                plex_url=vod.plex_settings()[0], plex_token_set=bool(vod.plex_settings()[1]), plex_path=vod.plex_settings()[2],
+                plex_last=_plex_state["last"],
+                share_url=f"{base_url(request)}/vfs/{vod.token()}/" if vod.share_on() else "", backups=backups, fixed=fixed, bad=bad,
                 username=getattr(request.state, "user", None))
 
 
@@ -296,6 +356,25 @@ async def settings_save(request: Request):
             changed += 1
         c.execute("INSERT INTO settings(key,value) VALUES('auto_merge',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                   ("1" if form.get("merge") else "0",))
+        vod_was = vod.enabled(c)
+        c.execute("INSERT INTO settings(key,value) VALUES('vod',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                  ("1" if form.get("vod") else "0",))
+        refresh = [r[0] for r in c.execute("SELECT id FROM sources WHERE enabled=1 AND kind!='manual'")] \
+            if not vod_was and form.get("vod") else []
+        share_was = vod.share_on()
+        for k in ("plex_url", "plex_share_path"):
+            if k in form:
+                c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                          (k, str(form.get(k) or "").strip()))
+        if str(form.get("plex_token") or "").strip():          # blank keeps the saved token
+            c.execute("INSERT INTO settings(key,value) VALUES('plex_token',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                      (str(form["plex_token"]).strip(),))
+        c.execute("INSERT INTO settings(key,value) VALUES('vod_share',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                  ("1" if form.get("vod_share") else "0",))
+    if form.get("vod_share") and not share_was:
+        enqueue("vodlib", 0)                       # find the file sizes the share needs
+    for sid in refresh:                             # switched back on: fetch the films and series again
+        enqueue("source", sid)
     db.load_config()
     if errors:
         return back(f"/settings?bad={errors[0][0]}", errors[0][1] + (f" ({len(errors) - 1} more to fix)" if len(errors) > 1 else ""))
@@ -331,6 +410,49 @@ def settings_password(request: Request, current: str = Form(...), new: str = For
     r = back("/login", "Password changed. Sign in with the new one.")
     r.delete_cookie(auth.COOKIE)
     return r
+
+
+@app.post("/settings/plex-test")
+def settings_plex_test():
+    try:
+        libs = vod.plex_libraries()
+    except Exception as e:
+        return back("/settings#vod", "Plex: " + redact(str(e) or type(e).__name__)[:200])
+    if not libs:
+        return back("/settings#vod", f"Plex answered, but none of its libraries uses a folder in {vod.plex_settings()[2]} yet.")
+    return back("/settings#vod", "Plex answered. Libraries using the share: " + ", ".join(t for _, t, _ in libs)
+                + ". They're rescanned automatically when you add or remove titles.")
+
+
+@app.post("/settings/plex-scan")
+def settings_plex_scan():
+    try:
+        return back("/settings#vod", vod.plex_scan() + ".")
+    except Exception as e:
+        return back("/settings#vod", "Plex: " + redact(str(e) or type(e).__name__)[:200])
+
+
+@app.post("/settings/plex-forget")
+def settings_plex_forget():
+    db.set_setting("plex_token", "")
+    return back("/settings#vod", "Plex token removed.")
+
+
+@app.post("/sessions/share-stop")
+async def share_stop(source_id: int = Form(...), item: str = Form(...)):
+    cur = _share.get(source_id)
+    if cur and cur["key"] == item:
+        await cur["cut"]()
+        return back("/", "Stopped that Plex share read. If Plex is still playing it, it reconnects by itself.")
+    return back("/", "That read had already finished.")
+
+
+@app.post("/settings/vod-library")
+def settings_vod_library():
+    if not vod.library_on():
+        return back("/settings#vod", "Switch on the Plex share, or set TK_VOD_LIBRARY in your compose file, first.")
+    enqueue("vodlib", 0)
+    return back("/settings#vod", "Writing the library in the background. The Dashboard's job list shows when it's done.")
 
 
 @app.post("/settings/backup")
@@ -379,13 +501,13 @@ def dashboard(request: Request):
         epgs = c.execute("SELECT * FROM epg_sources ORDER BY name").fetchall()
         profiles = c.execute("SELECT * FROM profiles ORDER BY name").fetchall()
     return page(request, "dashboard.html", stats=stats, nostreams=nostreams, failing=failing, sources=sources,
-                epgs=epgs, profiles=profiles, sessions=manager.info(), job_log=list(job_log),
+                epgs=epgs, profiles=profiles, sessions=manager.info() + vod.usage.info(), job_log=list(job_log),
                 running=running.get("job"), queued=len(queued), base=base_url(request))
 
 
 @app.get("/api/sessions")
 def api_sessions():
-    return {"sessions": manager.info(), "running": running.get("job"), "queued": len(queued)}
+    return {"sessions": manager.info() + vod.usage.info(), "running": running.get("job"), "queued": len(queued)}
 
 
 # ---------------------------------------------------------------- sources
@@ -767,6 +889,346 @@ async def names_apply(request: Request):
     return back("/names", msg)
 
 
+# ---------------------------------------------------------------- films and series (video on demand)
+
+VOD_MIME = {"mp4": "video/mp4", "m4v": "video/mp4", "mkv": "video/x-matroska", "webm": "video/webm", "avi": "video/x-msvideo",
+            "mov": "video/quicktime", "wmv": "video/x-ms-wmv", "mpg": "video/mpeg", "mpeg": "video/mpeg", "ts": "video/mp2t"}
+VOD_KINDS = {"films": "film", "series": "series"}
+BROWSER_OK = ("mp4", "m4v", "webm")
+
+
+def _vod_list(kind, q="", cat="", sort="name", page_no=1, per=48):
+    # providers often list the same film several times (different releases): show each title once
+    where = ["t.kind=?", "t.id IN (SELECT min(id) FROM vod_titles WHERE kind=? GROUP BY lower(name), coalesce(year, 0))"]
+    args = [kind, kind]
+    if q.strip():
+        where.append("t.name LIKE ?"); args.append(f"%{q.strip()}%")
+    if cat:
+        where.append("t.category=?"); args.append(cat)
+    order = {"added": "t.added DESC NULLS LAST, t.year DESC NULLS LAST, t.name COLLATE NOCASE", "rating": "t.rating DESC NULLS LAST, t.name COLLATE NOCASE",
+             "year": "t.year DESC NULLS LAST, t.name COLLATE NOCASE"}.get(sort, "t.name COLLATE NOCASE, t.year")
+    w = " AND ".join(where)
+    with db.conn() as c:
+        total = c.execute(f"SELECT COUNT(*) FROM vod_titles t WHERE {w}", args).fetchone()[0]
+        copies = dict(c.execute("""SELECT min(id), COUNT(*) FROM vod_titles WHERE kind=? GROUP BY lower(name), coalesce(year, 0)
+                                   HAVING COUNT(*) > 1""", (kind,)).fetchall())
+        pages = max(1, (total + per - 1) // per)
+        page_no = max(1, min(page_no, pages))
+        rows = c.execute(f"""SELECT t.id, t.name, t.year, t.poster, t.rating, t.category, t.in_library, s.name AS source_name
+                             FROM vod_titles t JOIN sources s ON s.id=t.source_id WHERE {w}
+                             ORDER BY {order} LIMIT ? OFFSET ?""", args + [per, (page_no - 1) * per]).fetchall()
+        cats = c.execute("""SELECT category, COUNT(*) n FROM vod_titles WHERE kind=? GROUP BY category
+                            ORDER BY category COLLATE NOCASE""", (kind,)).fetchall()
+        in_lib = c.execute("SELECT COUNT(*) FROM vod_titles WHERE kind=? AND in_library=1", (kind,)).fetchone()[0]
+        cat_total = c.execute("""SELECT COUNT(*) FROM vod_titles t WHERE t.kind=? AND t.category=? AND t.id IN
+                                 (SELECT min(id) FROM vod_titles WHERE kind=? GROUP BY lower(name), coalesce(year, 0))""",
+                              (kind, cat, kind)).fetchone()[0] if cat else 0
+    return dict(rows=rows, total=total, pages=pages, page_no=page_no, cats=cats, in_lib=in_lib, copies=copies, cat_total=cat_total)
+
+
+@app.get("/films", response_class=HTMLResponse)
+@app.get("/series", response_class=HTMLResponse)
+def vod_list_page(request: Request, q: str = "", cat: str = "", sort: str = "name", page_no: int = 1):
+    section = request.url.path.strip("/")
+    kind = VOD_KINDS[section]
+    if not vod.enabled():
+        return back("/settings#vod", "Films and series are switched off.")
+    data = _vod_list(kind, q, cat, sort, page_no)
+    return page(request, "vod_list.html", section=section, kind=kind, q=q, cat=cat, sort=sort,
+                library=vod.library_on(), **data)
+
+
+def _title(c, tid, kind=None):
+    t = c.execute("""SELECT t.*, s.name AS source_name, s.enabled AS source_enabled FROM vod_titles t JOIN sources s ON s.id=t.source_id
+                     WHERE t.id=?""", (tid,)).fetchone()
+    if t is None or (kind and t["kind"] != kind):
+        raise HTTPException(404)
+    return t
+
+
+@app.get("/films/{tid}", response_class=HTMLResponse)
+async def film_page(request: Request, tid: int):
+    with db.conn() as c:
+        _title(c, tid, "film")
+    await asyncio.to_thread(vod.film_details, tid)
+    with db.conn() as c:
+        t = _title(c, tid, "film")
+        others = c.execute("""SELECT t.id, t.container, t.category, s.name AS source_name FROM vod_titles t
+                              JOIN sources s ON s.id=t.source_id WHERE t.kind='film' AND lower(t.name)=lower(?)
+                              AND coalesce(t.year, 0)=coalesce(?, 0) AND t.id!=? ORDER BY t.id""", (t["name"], t["year"], tid)).fetchall()
+    with db.conn() as c:
+        dl = c.execute("SELECT status, bytes, total FROM vod_downloads WHERE kind='f' AND item_id=?", (tid,)).fetchone()
+    return page(request, "vod_title.html", t=t, others=others, dl=dl, dls={}, dl_on=downloads.enabled(), episodes=[], seasons=[], library=vod.library_on(),
+                browser_ok=(t["container"] or "mp4").lower() in BROWSER_OK, vlc=_vlc_link(request, "f", t["id"], t["container"]))
+
+
+@app.get("/series/{tid}", response_class=HTMLResponse)
+async def series_page(request: Request, tid: int, season: int | None = None, refresh: int = 0):
+    with db.conn() as c:
+        _title(c, tid, "series")
+    eps = await asyncio.to_thread(vod.episodes, tid, bool(refresh))
+    with db.conn() as c:
+        t = _title(c, tid, "series")
+    seasons = sorted({e["season"] for e in eps})
+    if season not in seasons:
+        season = seasons[0] if seasons else None
+    shown = [e for e in eps if e["season"] == season]
+    with db.conn() as c:
+        dls = {r["item_id"]: r["status"] for r in c.execute(
+            "SELECT d.item_id, d.status FROM vod_downloads d WHERE d.kind='e' AND d.title_id=?", (tid,))}
+    return page(request, "vod_title.html", t=t, others=[], dl=None, dls=dls, dl_on=downloads.enabled(), episodes=shown, seasons=seasons, season=season, episode_count=len(eps),
+                library=vod.library_on(), browser_ok=True, vlc="")
+
+
+@app.get("/vod/play/{kind}/{item_id}", response_class=HTMLResponse)
+def vod_play_page(request: Request, kind: str, item_id: int):
+    with db.conn() as c:
+        if kind == "f":
+            t = _title(c, item_id, "film")
+            item = dict(title=t["name"] + (f" ({t['year']})" if t["year"] else ""), back=f"/films/{t['id']}", container=t["container"],
+                        plot=t["plot"], next_url="")
+        elif kind == "e":
+            e = c.execute("SELECT * FROM vod_episodes WHERE id=?", (item_id,)).fetchone()
+            if e is None:
+                raise HTTPException(404)
+            t = _title(c, e["title_id"], "series")
+            nxt = c.execute("""SELECT id FROM vod_episodes WHERE title_id=? AND (season>? OR (season=? AND episode>?))
+                               ORDER BY season, episode LIMIT 1""", (t["id"], e["season"], e["season"], e["episode"])).fetchone()
+            label = f"S{e['season']:02d}E{e['episode']:02d}" if e["episode"] else ""
+            item = dict(title=f"{t['name']} {label}".strip() + (f": {e['name']}" if e["name"] and e["name"] != t["name"] else ""),
+                        back=f"/series/{t['id']}?season={e['season']}", container=e["container"], plot=e["plot"] or t["plot"],
+                        next_url=f"/vod/play/e/{nxt['id']}" if nxt else "")
+        else:
+            raise HTTPException(404)
+    item["poster"] = t["poster"]
+    return page(request, "vod_play.html", item=item, src=f"/vod/stream/{kind}/{item_id}",
+                browser_ok=(item["container"] or "mp4").lower() in BROWSER_OK, vlc=_vlc_link(request, kind, item_id, item["container"]))
+
+
+def _vlc_link(request, kind, item_id, container):
+    return f"{base_url(request)}/v/{vod.token()}/{kind}/{item_id}.{container or 'mp4'}"
+
+
+@app.post("/vod/{tid}/library")
+def vod_library_toggle(tid: int, on: str = Form(""), back_to: str = Form("")):
+    if not vod.library_on():
+        return back(f"/films/{tid}", "Switch on the Plex share on the Settings page, or set TK_VOD_LIBRARY, to use the library.")
+    with db.conn() as c:
+        t = _title(c, tid)
+        c.execute("UPDATE vod_titles SET in_library=? WHERE id=?", (1 if on else 0, tid))
+    vod.forget_tree()
+    enqueue("vodlib", 0)
+    dest = back_to if back_to.startswith("/") and not back_to.startswith("//") else f"/{'films' if t['kind'] == 'film' else 'series'}/{tid}"
+    return back(dest, ("Added to" if on else "Removed from") + " the library. It's updated in the background.")
+
+
+@app.post("/vod/library-category")
+def vod_library_category(kind: str = Form(...), cat: str = Form(...), on: str = Form("")):
+    if kind not in ("film", "series") or not vod.library_on():
+        raise HTTPException(400)
+    with db.conn() as c:
+        if on:                                    # one copy of each title, like the Films and Series pages
+            n = c.execute("""UPDATE vod_titles SET in_library=1 WHERE kind=? AND category=? AND in_library!=1 AND id IN
+                             (SELECT min(id) FROM vod_titles WHERE kind=? GROUP BY lower(name), coalesce(year, 0))""",
+                          (kind, cat, kind)).rowcount
+        else:
+            n = c.execute("UPDATE vod_titles SET in_library=0 WHERE kind=? AND category=? AND in_library!=0",
+                          (kind, cat)).rowcount
+    vod.forget_tree()
+    enqueue("vodlib", 0)
+    section = "films" if kind == "film" else "series"
+    return back(f"/{section}?cat={quote(cat)}", f"{'Added' if on else 'Removed'} {n} {'films' if kind == 'film' else 'series'}"
+                + (" to" if on else " from") + " the library. It's updated in the background.")
+
+
+def _vod_item(kind, item_id):
+    with db.conn() as c:
+        if kind == "f":
+            r = c.execute("""SELECT t.url, t.headers, t.container, t.name AS label, t.source_id, s.max_streams, s.enabled AS source_enabled,
+                                    s.name AS source_name FROM vod_titles t JOIN sources s ON s.id=t.source_id WHERE t.id=? AND t.kind='film'""", (item_id,)).fetchone()
+        elif kind == "e":
+            r = c.execute("""SELECT e.url, e.headers, e.container, t.name || ' S' || printf('%02d', e.season) || 'E' || printf('%02d', e.episode)
+                                    AS label, t.source_id, s.max_streams, s.enabled AS source_enabled, s.name AS source_name
+                             FROM vod_episodes e JOIN vod_titles t ON t.id=e.title_id JOIN sources s ON s.id=t.source_id
+                             WHERE e.id=?""", (item_id,)).fetchone()
+        else:
+            r = None
+    if r is None or not r["url"]:
+        raise HTTPException(404)
+    return r
+
+
+SHARE_SLOT_WAIT = 20      # seconds a Plex share read of another file waits for the share's one connection
+SHARE_QUIET = 3           # a share read with no data for this long gives up the connection to a newer one
+_share = {}               # source id -> {"key", "cut", "last"}: the Plex share's one read on that source
+
+
+async def _share_slot(sid, key):
+    """The Plex share uses at most one of a source's connections, so live TV and recordings keep the rest.
+    A read of another file takes it over when the current one has gone quiet; otherwise it waits a little."""
+    deadline = time.time() + SHARE_SLOT_WAIT
+    while True:
+        cur = _share.get(sid)
+        if cur is None:
+            return True
+        if cur["key"] == key or time.time() - cur["last"][0] > SHARE_QUIET:
+            await cur["cut"]()
+            continue
+        if time.time() > deadline:
+            return False
+        await asyncio.sleep(0.25)
+
+
+async def _vod_proxy(request: Request, kind: str, item_id: int, viewer: str, idle_close: float = 0, mtime: str = ""):
+    """idle_close is set for the Plex share: its reads are cut after that long without data, and it holds at most
+    one of the source's connections (see _share_slot)."""
+    import json as _json
+    r = _vod_item(kind, item_id)
+    if not r["source_enabled"]:
+        return PlainTextResponse("This source is switched off.", status_code=503)
+    sid, key = r["source_id"], f"{kind}{item_id}"
+    share = bool(idle_close)
+    if share and not await _share_slot(sid, key):
+        return PlainTextResponse("The Plex share is busy with another film.", status_code=503)
+    if (r["max_streams"] and not vod.usage.has(sid, key) and manager.in_use(sid) >= r["max_streams"]
+            and not (await downloads.give_way(sid) and manager.in_use(sid) < r["max_streams"])):
+        return PlainTextResponse(f"All {r['max_streams']} of this source's connections are in use. Stop something else first.",
+                                 status_code=503)
+    hdrs = {"User-Agent": config.USER_AGENT}
+    extra = _json.loads(r["headers"]) if r["headers"] else {}
+    if extra.get("user_agent"):
+        hdrs["User-Agent"] = extra["user_agent"]
+    if extra.get("referrer"):
+        hdrs["Referer"] = extra["referrer"]
+    if request.headers.get("range"):
+        hdrs["Range"] = request.headers["range"]
+    vod.usage.open(sid, key, r["label"], r["source_name"], viewer)
+    closed = False
+    holder = {}
+    last = [time.time()]
+    me = {}
+
+    async def cleanup():
+        nonlocal closed
+        if _share.get(sid) is me:
+            _share.pop(sid, None)
+        if not closed:
+            closed = True
+            vod.usage.close(sid, key)
+
+    async def cut():
+        if _share.get(sid) is me:
+            _share.pop(sid, None)
+        if "up" in holder:
+            await holder["up"].aclose()
+        await cleanup()
+    if share:
+        me.update(key=key, cut=cut, last=last)
+        if _share.get(sid) is not None:              # someone else took it while we waited for a connection
+            await cleanup()
+            return PlainTextResponse("The Plex share is busy with another film.", status_code=503)
+        _share[sid] = me
+    try:
+        req = manager.client.build_request("GET", r["url"], headers=hdrs,
+                                           timeout=httpx.Timeout(connect=15, read=60, write=10, pool=10))
+        up = holder["up"] = await manager.client.send(req, stream=True)
+        if share and _share.get(sid) is not me:      # taken over while connecting
+            await up.aclose()
+            await cleanup()
+            return PlainTextResponse("Replaced by a newer read.", status_code=503)
+    except Exception as e:
+        await cleanup()
+        log.warning("film/episode %s%s: %s", kind, item_id, redact(str(e) or type(e).__name__)[:200])
+        return PlainTextResponse("The source didn't answer.", status_code=502)
+    if up.status_code not in (200, 206):
+        await up.aclose()
+        await cleanup()
+        if up.status_code == 416:
+            return Response(status_code=416, headers={k: up.headers[k] for k in ("content-range",) if k in up.headers})
+        return PlainTextResponse(f"The source refused this file (HTTP {up.status_code}).", status_code=502)
+    out = {k: up.headers[k] for k in ("content-length", "content-range", "accept-ranges", "last-modified", "etag") if k in up.headers}
+    out.setdefault("accept-ranges", "bytes")
+    if mtime:                             # the share: same date as its listing, or rclone thinks the file changed
+        out["last-modified"] = mtime
+        out.pop("etag", None)
+    ctype = up.headers.get("content-type", "")
+    if not ctype.startswith("video/"):
+        ctype = VOD_MIME.get((r["container"] or "mp4").lower(), "application/octet-stream")
+    if request.method == "HEAD":
+        await up.aclose()
+        await cleanup()
+        return Response(status_code=up.status_code, headers=out, media_type=ctype)
+
+    async def watchdog():                 # a reader that stops asking for data mustn't hold the connection
+        while not closed:
+            await asyncio.sleep(min(2, idle_close))
+            if time.time() - last[0] > idle_close:
+                await cut()
+                return
+    dog = asyncio.create_task(watchdog()) if share else None
+
+    async def body():
+        try:
+            async for chunk in up.aiter_bytes(1 << 16):
+                vod.usage.sent(sid, key, len(chunk))
+                yield chunk
+                last[0] = time.time()
+        except (httpx.StreamClosed, httpx.ReadError, RuntimeError):
+            pass
+        finally:
+            if dog:
+                dog.cancel()
+            await up.aclose()
+            await cleanup()
+    return StreamingResponse(body(), status_code=up.status_code, headers=out, media_type=ctype,
+                             background=BackgroundTask(cleanup))
+
+
+@app.api_route("/vod/stream/{kind}/{item_id}", methods=["GET", "HEAD"])
+async def vod_stream(request: Request, kind: str, item_id: int):
+    return await _vod_proxy(request, kind, item_id, getattr(request.state, "user", None) or "browser")
+
+
+@app.api_route("/v/{tok}/{kind}/{name}", methods=["GET", "HEAD"])
+async def vod_stream_token(request: Request, tok: str, kind: str, name: str):
+    import hmac
+    if not hmac.compare_digest(tok, vod.token()):
+        raise HTTPException(404)
+    try:
+        item_id = int(name.split(".", 1)[0])
+    except ValueError:
+        raise HTTPException(404) from None
+    return await _vod_proxy(request, kind, item_id, auth.client_ip(request))
+
+
+@app.api_route("/vfs/{tok}/{path:path}", methods=["GET", "HEAD"])
+async def vod_share(request: Request, tok: str, path: str = ""):
+    """The library as folders of files, for rclone to serve to Plex. Only files whose size is known are listed."""
+    import hmac
+    from email.utils import formatdate
+    if not hmac.compare_digest(tok, vod.token()) or not vod.share_on() or not vod.enabled():
+        raise HTTPException(404)
+    tree = await asyncio.to_thread(vod.share_tree)
+    p = path.strip("/")
+    if p in tree:
+        if request.method == "HEAD":
+            return Response(media_type="text/html")
+        items = sorted(tree[p].items(), key=lambda kv: (kv[1] is not None, kv[0].lower()))
+        lines = [f'<a href="{quote(n)}/">{html.escape(n)}/</a>' if v is None else f'<a href="{quote(n)}">{html.escape(n)}</a>'
+                 for n, v in items]
+        return HTMLResponse("<!DOCTYPE html><html><body><pre>\n" + "\n".join(lines) + "\n</pre></body></html>")
+    parent, _, name = p.rpartition("/")
+    f = tree.get(parent, {}).get(name)
+    if not f:
+        raise HTTPException(404)
+    kind, item_id, size, added = f
+    if request.method == "HEAD":
+        return Response(headers={"content-length": str(size), "accept-ranges": "bytes",
+                                 "last-modified": formatdate(added or 0, usegmt=True)},
+                        media_type=VOD_MIME.get(name.rsplit(".", 1)[-1].lower(), "application/octet-stream"))
+    return await _vod_proxy(request, kind, item_id, "Plex share", idle_close=10, mtime=formatdate(added or 0, usegmt=True))
+
+
 # ---------------------------------------------------------------- logos
 
 LOGO_TYPES = {b"\x89PNG\r\n\x1a\n": "png", b"\xff\xd8\xff": "jpg", b"GIF87a": "gif", b"GIF89a": "gif"}
@@ -1133,8 +1595,68 @@ def recordings_page(request: Request):
                             LIMIT 500""").fetchall()
         rules = c.execute("""SELECT r.*, ch.name AS channel_name FROM record_rules r JOIN channels ch ON ch.id=r.channel_id
                              ORDER BY r.title""").fetchall()
+        dls = _download_rows(c)
     return page(request, "recordings.html", recs=recs, rules=rules, now=int(time.time()), rec_on=recorder.enabled(),
-                folder=str(config.RECORDINGS or ""))
+                folder=str(config.RECORDINGS or ""), dls=dls)
+
+
+def _download_rows(c, where="1=1", args=()):
+    return c.execute(f"""SELECT d.*, tt.name AS title, tt.year, tt.kind AS title_kind, e.season, e.episode, e.name AS episode_name
+                         FROM vod_downloads d LEFT JOIN vod_titles tt ON tt.id=d.title_id
+                         LEFT JOIN vod_episodes e ON d.kind='e' AND e.id=d.item_id WHERE {where}
+                         ORDER BY CASE d.status WHEN 'downloading' THEN 0 WHEN 'paused' THEN 1 WHEN 'queued' THEN 2
+                                  WHEN 'failed' THEN 3 ELSE 4 END, d.id LIMIT 1000""", args).fetchall()
+
+
+def _dl_back(back_to, fallback):
+    return back_to if back_to.startswith("/") and not back_to.startswith("//") else fallback
+
+
+@app.post("/vod/{tid}/download")
+def vod_download(tid: int, season: str = Form(""), episode: int = Form(0), back_to: str = Form("")):
+    if not downloads.enabled():
+        return back(_dl_back(back_to, "/recordings"), "Downloads need a recordings folder: set TK_RECORDINGS in your compose file.")
+    with db.conn() as c:
+        t = _title(c, tid)
+    if t["kind"] == "film":
+        n = downloads.add("f", [tid])
+        what = "film"
+    else:
+        eps = vod.episodes(tid)
+        if episode:
+            ids = [e["id"] for e in eps if e["id"] == episode]
+        elif season != "":
+            ids = [e["id"] for e in eps if str(e["season"]) == season]
+        else:
+            ids = [e["id"] for e in eps]
+        n = downloads.add("e", ids)
+        what = "episode" if len(ids) == 1 else f"{n} episodes"
+    dest = _dl_back(back_to, f"/{'films' if t['kind'] == 'film' else 'series'}/{tid}")
+    if not n:
+        return back(dest, "Already downloaded or in the queue.")
+    return back(dest, f"Download queued ({what}). It runs in the background; see Recordings for progress.")
+
+
+@app.post("/downloads/{dl_id}/cancel")
+def download_cancel(dl_id: int):
+    downloads.cancel(dl_id)
+    return back("/recordings#downloads", "Done.")
+
+
+@app.post("/downloads/{dl_id}/retry")
+def download_retry(dl_id: int):
+    with db.conn() as c:
+        d = c.execute("SELECT kind, item_id FROM vod_downloads WHERE id=?", (dl_id,)).fetchone()
+    if d:
+        downloads.add(d["kind"], [d["item_id"]])
+    return back("/recordings#downloads", "Queued again.")
+
+
+@app.post("/downloads/clear")
+def downloads_clear():
+    with db.conn() as c:
+        n = c.execute("DELETE FROM vod_downloads WHERE status IN ('done','cancelled','failed')").rowcount
+    return back("/recordings#downloads", f"Cleared {n} from the list. Downloaded files stay where they are.")
 
 
 @app.post("/recordings/{rid}/cancel")

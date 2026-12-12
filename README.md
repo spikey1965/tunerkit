@@ -1,12 +1,12 @@
 <p align="center"><img src="assets/icon.svg" width="72" alt=""></p>
 <h1 align="center">Tunerkit</h1>
-<p align="center">Your live TV in one place: a TV guide, a browser player, recordings, and tuner feeds for Plex, Jellyfin and Emby.</p>
+<p align="center">Your live TV in one place: a TV guide, a browser player, recordings, films and series, and tuner feeds for Plex, Jellyfin and Emby.</p>
 
 <p align="center"><img src="assets/screenshot-guide.png" alt="Tunerkit's TV guide" width="900"></p>
 
 Tunerkit sits between your TV sources and everything that plays them. Add an HDHomeRun tuner or an M3U playlist once, choose the channels, and Tunerkit gives every app the same tidy channel list with a guide.
 
-> **Beta (0.1.0).** Tested in Docker on Debian 13 with Plex (as a tuner) and Jellyfin 12.4, and with an HDHomeRun CONNECT DUO's Freeview channel list. Please report anything that goes wrong.
+> **Beta (0.3.0).** Tested in Docker on Debian 13 and TrueNAS with Plex (as a tuner and through the Plex share) and Jellyfin 12.4, with an HDHomeRun CONNECT DUO's Freeview channel list, and with an Xtream Codes login's catalogue of about 19,000 films and 4,000 series. Please report anything that goes wrong.
 
 ## What it does
 
@@ -21,6 +21,8 @@ Tunerkit sits between your TV sources and everything that plays them. Add an HDH
 - Channel logos: see which channels are missing one, upload your own image, paste a link or use the guide's icon. Uploaded logos are kept inside Tunerkit.
 - Tidy names: suggestions for names like "UK: BBC ONE FHD" (tags removed, capitals fixed, or the guide's name). Nothing changes until you pick.
 - A Settings page for addresses, stream timings, the guide and recordings. Changes apply straight away, no restart. You can also change your password and download backups there.
+- Films and series, if your source has them (Xtream Codes logins, and playlists that list .mp4/.mkv files or /movie/ and /series/ addresses): poster pages with search and categories, a browser player that moves on to the next episode, and downloads into your recordings folder.
+- Films and series in Plex without downloading: the "Plex share" offers the ones you pick as ordinary folders, through a small rclone container ([plex-share](plex-share/README.md)). Jellyfin and Emby can use .strm files instead.
 - A dashboard showing what's playing, failing streams and when each source last refreshed.
 
 It isn't a source of channels. You bring your own: an HDHomeRun or other network tuner, or playlists you're allowed to use. It doesn't remove DRM.
@@ -78,6 +80,17 @@ Most settings can be changed later on Tunerkit's **Settings** page, without a re
 
 Anyone with these addresses can watch your channels, so keep them private. **Make new addresses** on a server's page replaces them.
 
+## Films and series
+
+If a source offers films and series, Tunerkit lists them on its **Films** and **Series** pages instead of mixing them into your channels. Switch this off on the Settings page if you don't want them.
+
+- **Watch:** open a film or episode and press Play. Most films are H.264 and play in any browser; for the rest, **Copy link** gives an address for VLC.
+- **Keep:** **⬇ Download** saves a film, an episode, a season or a whole series into your recordings folder (`TK_RECORDINGS`), named the way Plex, Jellyfin and Emby expect: `Films/Title (Year)/Title (Year).mp4` and `Series/Show/Season 01/Show S01E01.mkv`. Downloads run one at a time, pause for live TV, and carry on where they stopped after a restart. The files stay yours once they're saved.
+- **Plex without downloading:** tick **Plex share** on the Settings page, press **Add to library** on the films and series you want, and follow [plex-share/README.md](plex-share/README.md). Plex then sees normal folders; each film streams from your source when it plays. Add your Plex address and token on the Settings page and Tunerkit tells Plex to rescan when you add or remove titles.
+- **Jellyfin and Emby without downloading:** set `TK_VOD_LIBRARY` to a folder they can read. Tunerkit writes a small `.strm` file for each title you add to the library. Add its `Films` folder as a Movies library and `Series` as a Shows library.
+
+Playing, downloading and the Plex share each use one of the source's connections, the same as a live channel. Downloads give way to anyone watching, and the Plex share never takes more than one connection, so live TV and recordings keep the rest.
+
 ## FAQ
 
 **Plex says it can't find the tuner.** Enter the address by hand, including `/hdhr/<token>`, and make sure `TK_BASE_URL` is an address Plex can reach (not `localhost`).
@@ -91,6 +104,10 @@ Anyone with these addresses can watch your channels, so keep them private. **Mak
 **Where do uploaded logos and backups go?** In `./config/logos` and `./config/backups`. Tunerkit backs up its database once a day and keeps the last 7; the Settings page has a **Back up now** button and download links.
 
 **I forgot my password.** There's no reset email. Stop Tunerkit and copy a backup from `./config/backups` over `./config/tunerkit.db` (one from before the password change), or move `tunerkit.db` away to start again from the setup page.
+
+**A film won't play in the browser.** It's probably HEVC or an .mkv/.avi file, which most browsers can't play. Use **Copy link** and open it in VLC, add it to the Plex share, or download it.
+
+**Plex reads my whole film library through the share.** Some Plex options read every file from start to end. Switch them off in the share library's Advanced tab before its first scan: video preview thumbnails, chapter thumbnails, intro, credits and ad detection, and loudness analysis. Plex's "Perform extensive media analysis during maintenance" (Settings → Scheduled Tasks) does the same every night for all libraries.
 
 **Can I put it on the internet?** Don't open the port directly. Use a VPN, or a reverse proxy with its own login in front.
 

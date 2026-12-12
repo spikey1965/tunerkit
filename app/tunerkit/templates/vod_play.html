@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block title %}{{ item.title }}{% endblock %}{% block main_class %}wide{% endblock %}{% block body %}
+<p><a href="{{ item.back }}">← Back</a></p>
+<h1>{{ item.title }}</h1>
+<div class="player"><video id="vod-video" controls autoplay playsinline preload="metadata" src="{{ src }}"{% if item.poster %} poster="{{ item.poster }}"{% endif %}{% if item.next_url %} data-next="{{ item.next_url }}"{% endif %}></video></div>
+<p id="vod-error" class="bad" hidden>This video won't play in the browser. It may use a format browsers don't support, or the source refused it. Use <b>Copy link</b> to open it in VLC.</p>
+<div class="row" style="align-items:center;margin-top:10px">
+{% if item.next_url %}<a class="btn" href="{{ item.next_url }}">Next episode ▶</a>{% endif %}
+<button type="button" class="ghost copy" data-copy="{{ vlc }}">Copy link for VLC</button>
+{% if not browser_ok %}<span class="small warn">.{{ item.container }} files often don't play in browsers.</span>{% endif %}</div>
+{% if item.plot %}<p class="mut" style="max-width:80ch">{{ item.plot }}</p>{% endif %}
+{% endblock %}

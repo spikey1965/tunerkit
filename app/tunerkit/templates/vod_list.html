@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block title %}{{ 'Films' if kind == 'film' else 'Series' }}{% endblock %}{% block main_class %}wide{% endblock %}{% block body %}
+<div class="tvg-bar"><h1>{{ 'Films' if kind == 'film' else 'Series' }}</h1>
+<span class="mut">{{ total }} {{ 'films' if kind == 'film' else 'series' }}{% if cat %} in {{ cat or '(no category)' }}{% endif %}{% if library and in_lib %} · {{ in_lib }} in your library{% endif %}</span></div>
+<form method="get" action="/{{ section }}" class="row card">
+<label>Search<input name="q" value="{{ q }}" placeholder="title"></label>
+<label>Category<select name="cat"><option value="">All categories</option>{% for c in cats %}<option value="{{ c.category }}" {{ 'selected' if cat and c.category == cat }}>{{ c.category or '(no category)' }} ({{ c.n }})</option>{% endfor %}</select></label>
+<label>Sort<select name="sort">{% for v, t in [('name','A to Z'),('added','Newest added'),('year','Newest year'),('rating','Rating')] %}<option value="{{ v }}" {{ 'selected' if sort == v }}>{{ t }}</option>{% endfor %}</select></label>
+<button>Show</button></form>
+{% if library and cat %}<div class="card row" style="align-items:center"><span class="small mut">library:</span>
+<form method="post" action="/vod/library-category" class="inline"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="cat" value="{{ cat }}"><input type="hidden" name="on" value="1"><button data-confirm="Add all {{ cat_total }} {{ 'films' if kind == 'film' else 'series' }} in {{ cat or '(no category)' }} to the library?{% if cat_total > 50 %} That's a lot: Plex reads part of every file once when it adds it, through the share's one connection, so the first scan could take {{ (cat_total * (8 if kind == 'film' else 60) / 60)|round|int }} minutes or more. A few dozen at a time works best.{% endif %}">Add this category ({{ cat_total }})</button>
+{% if cat_total > 50 %}<span class="small warn">{{ cat_total }} titles: a big first Plex scan. A few dozen at a time works best.</span>{% endif %}</form>
+<form method="post" action="/vod/library-category" class="inline"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="cat" value="{{ cat }}"><button>Remove this category</button></form></div>{% endif %}
+{% if rows %}<div class="poster-grid">
+{% for r in rows %}<a class="poster" href="/{{ section }}/{{ r.id }}">
+<div class="poster-img">{% if r.poster %}<img src="{{ r.poster }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span>{{ r.name[:1] }}</span>{% endif %}{% if r.in_library %}<em class="pill-lib" title="In your library">Library</em>{% endif %}</div>
+<div class="poster-name">{{ r.name }}</div>
+<div class="small mut">{% if copies.get(r.id) %}<span title="The source has {{ copies[r.id] }} copies">{{ copies[r.id] }}×</span> · {% endif %}{{ r.year or '' }}{% if r.rating %}{{ ' · ' if r.year }}★ {{ '%.1f'|format(r.rating) }}{% endif %}</div></a>{% endfor %}
+</div>
+{% if pages > 1 %}{% set qs = 'q=' ~ (q|urlencode) ~ '&cat=' ~ (cat|urlencode) ~ '&sort=' ~ sort %}<div class="pager">{% if page_no > 1 %}<a class="btn" href="/{{ section }}?{{ qs }}&page_no={{ page_no - 1 }}">◀ Previous</a>{% endif %}
+<span class="mut">Page {{ page_no }} of {{ pages }}</span>{% if page_no < pages %}<a class="btn" href="/{{ section }}?{{ qs }}&page_no={{ page_no + 1 }}">Next ▶</a>{% endif %}</div>{% endif %}
+{% else %}<div class="card mut">{% if q or cat %}Nothing matches.{% else %}No {{ 'films' if kind == 'film' else 'series' }} yet. They come from your sources: an Xtream login, or a playlist with film and episode files.{% endif %}</div>{% endif %}
+{% endblock %}

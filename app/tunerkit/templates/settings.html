@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}Settings{% endblock %}{% block body %}
 <h1>Settings</h1>
 <p class="lede">Changes apply straight away, with no restart. Values from your compose file are the starting values; <b>Reset</b> goes back to them.</p>
-<nav class="tabs"><a href="#general">General</a><a href="#account">Password</a><a href="#backups">Backups</a><a href="#fixed">Set in the compose file</a></nav>
+<nav class="tabs"><a href="#general">General</a><a href="#vod">Films and series</a><a href="#account">Password</a><a href="#backups">Backups</a><a href="#fixed">Set in the compose file</a></nav>
 
 <form method="post" action="/settings" id="general">
 {% for sec_name, sec_rows in sections %}<h2>{{ sec_name }}</h2>
@@ -17,9 +17,41 @@
 <div class="small mut">"UK: BBC One FHD" and "BBC One HD" become one channel, with the extra streams used as back-ups. Applies on the next source refresh.</div></div>
 <div class="set-input"><input type="checkbox" id="f-merge" name="merge" value="1" {{ 'checked' if merge }}></div></div>{% endif %}
 </div>{% endfor %}
+<h2 id="vod">Films and series</h2>
+<div class="card set-list">
+<div class="set-row"><div class="set-text"><label for="f-vod"><b>Show films and series from your sources</b></label>
+<div class="small mut">From Xtream logins, and from playlists that list film or episode files (.mp4, .mkv, or /movie/ and /series/ addresses). They get their own Films and Series pages, and play in the browser. Playing one uses one of the source's connections, like a live channel.
+{% if vod_counts %}Now: {{ vod_counts.get('film', 0) }} films, {{ vod_counts.get('series', 0) }} series.{% endif %}</div></div>
+<div class="set-input"><input type="checkbox" id="f-vod" name="vod" value="1" {{ 'checked' if vod_on }}></div></div>
+<div class="set-row"><div class="set-text"><b>Jellyfin and Emby library</b>
+<div class="small mut">{% if vod_library %}Films and series you add to the library are written to the library folder as small .strm files. In Jellyfin or Emby, add that folder's <code>Films</code> folder as a Movies library and its <code>Series</code> folder as a Shows library. {{ vod_lib }} titles are in it now. Plex can't play .strm files.
+{% else %}Off. Mount a folder Jellyfin or Emby can read and set <code>TK_VOD_LIBRARY</code> to it in your compose file to switch it on.{% endif %}</div></div>
+<div class="set-input">{% if vod_library %}<button form="vodlib-form">Write library now</button>{% endif %}</div></div>
+<div class="set-row"><div class="set-text"><label for="f-vod-share"><b>Plex share</b></label>
+<div class="small mut">Offers the films and series you add to the library as ordinary folders of video files, for <b>rclone</b> to share with Plex (or anything else that reads folders). Nothing is stored: each film streams from the source when it's played, and uses one of its connections.
+The share uses at most one of each source's connections, so live TV and recordings keep the rest.
+When you create the Plex library, open its Advanced tab before the first scan and switch off video preview thumbnails, chapter thumbnails, intro, credits and ad detection, and loudness analysis. Each of those reads every film from start to end. Plex's "Perform extensive media analysis during maintenance" (Settings → Scheduled Tasks) does the same every night, but it applies to all your libraries.
+{% if vod_share %}<br>Address for rclone (keep it private, it works without a login): <code class="copytext">{{ share_url }}</code> {{ vod_lib }} titles in the library. A title shows up once its file size is known (checked in the background, a second or so each).{% endif %}</div></div>
+<div class="set-input"><input type="checkbox" id="f-vod-share" name="vod_share" value="1" {{ 'checked' if vod_share }}>{% if vod_share %} <button form="vodlib-form">Update now</button>{% endif %}</div></div>
+{% if vod_share %}<div class="set-row"><div class="set-text"><label for="f-plex-url"><b>Plex address</b></label>
+<div class="small mut">So Tunerkit can ask Plex to rescan when you add or remove titles (about a minute later). Leave empty to scan in Plex yourself.</div></div>
+<div class="set-input"><input id="f-plex-url" name="plex_url" value="{{ plex_url }}" placeholder="http://192.168.1.10:32400"></div></div>
+<div class="set-row"><div class="set-text"><label for="f-plex-token"><b>Plex token</b></label>
+<div class="small mut">{% if plex_token_set %}Saved. Leave empty to keep it.{% else %}In Plex Web, open any film's ⋯ menu → Get Info → View XML; the address that opens ends in <code>X-Plex-Token=…</code>. Copy the part after the = sign.{% endif %}
+{% if plex_last %}<br>Last rescan: {{ plex_last }}{% endif %}</div></div>
+<div class="set-input"><input id="f-plex-token" name="plex_token" type="password" autocomplete="off" placeholder="{{ '••••••••' if plex_token_set else 'paste the token' }}">
+{% if plex_url and plex_token_set %}<button form="plex-test-form">Test</button> <button form="plex-scan-form">Rescan now</button> <button form="plex-forget-form" class="ghost">Remove token</button>{% endif %}</div></div>
+<div class="set-row"><div class="set-text"><label for="f-plex-path"><b>The share's folder in Plex</b></label>
+<div class="small mut">Where Plex sees the share. Only Plex libraries with a folder inside it are rescanned.</div></div>
+<div class="set-input"><input id="f-plex-path" name="plex_share_path" value="{{ plex_path }}"></div></div>{% endif %}
+</div>
 <datalist id="tzlist">{% for z in ['UTC','Europe/London','Europe/Dublin','Europe/Paris','Europe/Berlin','America/New_York','America/Toronto','America/Chicago','America/Los_Angeles','Australia/Sydney','Asia/Dubai'] %}<option value="{{ z }}">{% endfor %}</datalist>
 <div class="save-bar"><button class="primary">Save changes</button></div>
 </form>
+<form method="post" action="/settings/vod-library" id="vodlib-form" class="hidden-form"></form>
+<form method="post" action="/settings/plex-test" id="plex-test-form" class="hidden-form"></form>
+<form method="post" action="/settings/plex-scan" id="plex-scan-form" class="hidden-form"></form>
+<form method="post" action="/settings/plex-forget" id="plex-forget-form" class="hidden-form"></form>
 {% for r in rows if r.changed %}<form method="post" action="/settings/reset" id="reset-{{ r.name }}" class="hidden-form"><input type="hidden" name="name" value="{{ r.name }}"></form>{% endfor %}
 
 <h2 id="account">Password</h2>

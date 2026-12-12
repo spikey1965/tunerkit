@@ -13,6 +13,8 @@
 <a href="/guide" class="{{ 'on' if path.startswith('/guide') }}">TV Guide</a>
 <a href="/watch" class="{{ 'on' if path.startswith('/watch') }}">Watch</a>
 <a href="/recordings" class="{{ 'on' if path.startswith('/recordings') }}">Recordings</a>
+{% if 'film' in vod_menu %}<a href="/films" class="{{ 'on' if path.startswith('/films') or path.startswith('/vod/play/f') }}">Films</a>{% endif %}
+{% if 'series' in vod_menu %}<a href="/series" class="{{ 'on' if path.startswith('/series') or path.startswith('/vod/play/e') }}">Series</a>{% endif %}
 </nav>
 <nav class="nav-admin" aria-label="Manage">
 <a href="/" class="{{ 'on' if path == '/' }}">Dashboard</a>
@@ -36,7 +38,7 @@
 <div class="foot-in">
 <div class="foot-brand"><img src="/static/icon.svg" alt="" width="20" height="20"> <b>Tunerkit</b> <span class="mut">{{ version }}</span></div>
 {% if user or not auth_on %}<nav class="foot-links" aria-label="Footer">
-<a href="/guide">TV Guide</a><a href="/guide/search">Search</a><a href="/watch">Watch</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/profiles">Servers</a><a href="/settings">Settings</a>
+<a href="/guide">TV Guide</a><a href="/guide/search">Search</a><a href="/watch">Watch</a><a href="/recordings">Recordings</a>{% if 'film' in vod_menu %}<a href="/films">Films</a>{% endif %}{% if 'series' in vod_menu %}<a href="/series">Series</a>{% endif %}<a href="/channels">Channels</a><a href="/profiles">Servers</a><a href="/settings">Settings</a>
 </nav>{% endif %}
 <div class="foot-note mut">Live TV for Plex, Jellyfin and your browser</div>
 </div>

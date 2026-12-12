@@ -83,8 +83,9 @@ class Manager:
             await self.client.aclose()
 
     def in_use(self, source_id, besides=None):
-        return sum(1 for s in self.sessions.values()
-                   if s is not besides and not s.done and s.source_id == source_id)
+        from .vod import usage            # films and episodes being played use the same connections
+        return usage.count(source_id) + sum(1 for s in self.sessions.values()
+                                            if s is not besides and not s.done and s.source_id == source_id)
 
     def info(self):
         now = time.time()
@@ -229,8 +230,11 @@ class Manager:
                         reasons.append(f"{st['source_name']}: source switched off")
                         continue
                     if st["max_streams"] and self.in_use(st["source_id"], besides=s) >= st["max_streams"]:
-                        reasons.append(f"{st['source_name']}: all {st['max_streams']} connections in use")
-                        continue
+                        from . import downloads          # a film download gives way to someone watching
+                        if not (await downloads.give_way(st["source_id"])
+                                and self.in_use(st["source_id"], besides=s) < st["max_streams"]):
+                            reasons.append(f"{st['source_name']}: all {st['max_streams']} connections in use")
+                            continue
                     s.source_id, s.source_name, s.stream_name = st["source_id"], st["source_name"], st["name"]
                     t0 = time.time()
                     try:

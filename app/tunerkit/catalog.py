@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx
 
-from . import config, db, matching
+from . import config, db, matching, vod
 from .redact import redact
 from .parsers import m3u, xmltv, xtream
 
@@ -67,6 +67,7 @@ def refresh_source(source_id):
     t0 = time.time()
     try:
         info = None
+        vod_msg = ""
         if src["kind"] == "m3u":
             path, tmp = fetch(src["url"])
             try:
@@ -76,12 +77,25 @@ def refresh_source(source_id):
             finally:
                 if tmp:
                     path.unlink(missing_ok=True)
+            entries, films, series, eps = vod.split_playlist(entries)
+            if films or series:
+                with db.conn() as c:
+                    if vod.enabled(c):
+                        f, s = vod.store(c, source_id, films, series, eps)
+                        vod_msg = f"{f} films, {s} series"
+                    else:
+                        vod.store(c, source_id, [], [], {})
         elif src["kind"] == "xtream":
             with _client() as cl:
                 info, entries = xtream.live(cl, src["url"], src["username"], src["password"])
+                try:
+                    with db.conn() as c:
+                        vod_msg = vod.refresh_xtream(c, src, cl)
+                except Exception as e:      # films and series are extra: a failure there mustn't stop live TV
+                    vod_msg = "films and series failed: " + redact(str(e) or type(e).__name__)[:120]
         else:
             raise ValueError(f"unknown source kind {src['kind']}")
-        if not entries:
+        if not entries and not vod_msg:
             raise ValueError("the source returned no channels")
         with db.conn() as c:
             added, removed = store_streams(c, source_id, entries, use_numbers=src["kind"] == "m3u")
@@ -96,7 +110,8 @@ def refresh_source(source_id):
                       (int(time.time()), len(entries), json.dumps(extra) if extra else None, max_streams, source_id))
         with db.conn() as c:   # own transaction: the slow part (fuzzy matching) runs before its first write
             mapped = automap(c)
-        msg = f"{len(entries)} streams ({added} new, {removed} gone), {mapped} channels matched to guide, {time.time() - t0:.1f}s"
+        msg = (f"{len(entries)} streams ({added} new, {removed} gone), {mapped} channels matched to guide"
+               + (f", {vod_msg}" if vod_msg else "") + f", {time.time() - t0:.1f}s")
         log.info("source %s: %s", src["name"], msg)
         return msg
     except Exception as e:

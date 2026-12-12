@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 (beta)
+- Films and series: from Xtream Codes logins (films, series and episodes) and from playlists that list film or episode files (.mp4, .mkv, /movie/ and /series/ addresses; "Show S01E02" names become series). They get their own Films and Series pages with posters, categories, search and sorting, instead of becoming channels. Names are cleaned of release tags, and a title the source lists several times is shown once. Settings switch to hide them.
+- Browser player for films and episodes with seeking and the next episode; a VLC link for formats browsers can't play. A film counts as one of the source's connections and shows under "Playing now".
+- Downloads: a film, an episode, a season or a whole series into the recordings folder, Plex-style names. One at a time, gives way to live TV and recordings, resumes after interruptions and restarts, checks free space. Downloads list on the Recordings page.
+- Plex share: the titles you add to the library, offered as folders of ordinary video files for rclone to serve to Plex over NFS (compose file and mount script in `plex-share/`). Uses at most one of a source's connections; stalled reads are cut after 10 s. Optional Plex address and token so Tunerkit asks Plex to rescan after changes. Stop button on the Dashboard.
+- Jellyfin and Emby library: set `TK_VOD_LIBRARY` and Tunerkit writes .strm files for the titles you add.
+- Fixed: a background job asked for while the same job was running was dropped.
+
 ## 0.2.0 (beta)
 - Logos page: every switched-on channel's logo, filtered to the ones missing a logo, by group or name; one-click "Use guide icon".
 - Each channel page has a Logo box: upload an image (PNG, JPG, GIF or WebP, up to 2 MB; kept in `/config/logos` and sent to Plex, Jellyfin and players as a full address), paste a link, use the guide's icon, or remove it.

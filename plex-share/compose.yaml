@@ -1,0 +1,47 @@
+# Tunerkit "Plex share": rclone reads Tunerkit's film and series folders and serves them over NFS,
+# on this machine only (127.0.0.1:12049). mount.sh then mounts them where Plex can see them.
+# 1. In Tunerkit: Settings -> Films and series -> tick "Plex share", Save, and copy the "Address for rclone".
+# 2. Put it in a file called .env next to this one:   SHARE_URL=http://192.168.1.10:8795/vfs/xxxxxxxx/
+#    (keep .env private: the address works without a login)
+# 3. docker compose up -d     then run mount.sh (see README.md in this folder)
+name: tunerkit-share
+services:
+  rclone:
+    image: rclone/rclone:1.76.1
+    container_name: tunerkit-share
+    network_mode: host            # so the NFS server is reachable on 127.0.0.1 only
+    user: "1000:1000"             # CHANGE: same user as Tunerkit's PUID/PGID
+    restart: unless-stopped
+    environment:
+      RCLONE_CONFIG: /cache/rclone.conf
+    command:
+      - serve
+      - nfs
+      - ":http:"
+      - --http-url=${SHARE_URL}
+      - --addr=127.0.0.1:12049
+      - --read-only
+      - --vfs-cache-mode=full     # NFS readers jump around; rclone needs its cache for that
+      - --vfs-cache-max-size=30G  # recently read pieces of films, so repeat reads don't go back to the provider
+      - --vfs-cache-max-age=2h
+      - --vfs-read-ahead=64M
+      - --buffer-size=16M
+      - --vfs-read-chunk-size=16M
+      - --vfs-read-chunk-size-limit=64M
+      - --dir-cache-time=30s
+      - --nfs-cache-type=disk     # file handles survive a restart (no "stale file handle" in Plex)
+      - --nfs-cache-dir=/cache/nfs
+      - --cache-dir=/cache
+      - --uid=1000                # CHANGE: owner shown for the files (Plex must be able to read them)
+      - --gid=1000
+      - --dir-perms=0555
+      - --file-perms=0444
+      - --log-level=NOTICE
+    volumes:
+      - cache:/cache              # a Docker volume: keep it out of your backups
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+volumes:
+  cache:

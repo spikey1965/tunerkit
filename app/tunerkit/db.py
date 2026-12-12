@@ -174,6 +174,59 @@ CREATE TABLE IF NOT EXISTS profile_hidden(
   PRIMARY KEY(profile_id, channel_id)
 );
 
+CREATE TABLE IF NOT EXISTS vod_titles(          -- films and series from sources (episodes are in vod_episodes)
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,                             -- 'film' or 'series'
+  ext_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  year INTEGER,
+  category TEXT NOT NULL DEFAULT '',
+  poster TEXT NOT NULL DEFAULT '',
+  plot TEXT NOT NULL DEFAULT '',
+  genre TEXT NOT NULL DEFAULT '',
+  rating REAL,
+  duration TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '',                   -- films only; never sent to a browser
+  container TEXT NOT NULL DEFAULT '',
+  headers TEXT NOT NULL DEFAULT '',
+  added INTEGER,
+  seen INTEGER NOT NULL,
+  details_at INTEGER,                             -- when episodes / extra details were last fetched
+  in_library INTEGER NOT NULL DEFAULT 0,          -- written to the .strm library folder
+  UNIQUE(source_id, kind, ext_id)
+);
+CREATE INDEX IF NOT EXISTS vod_titles_kind ON vod_titles(kind, name COLLATE NOCASE);
+CREATE TABLE IF NOT EXISTS vod_episodes(
+  id INTEGER PRIMARY KEY,
+  title_id INTEGER NOT NULL REFERENCES vod_titles(id) ON DELETE CASCADE,
+  ext_id TEXT NOT NULL,
+  season INTEGER NOT NULL DEFAULT 0,
+  episode INTEGER NOT NULL DEFAULT 0,
+  name TEXT NOT NULL DEFAULT '',
+  plot TEXT NOT NULL DEFAULT '',
+  duration TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL,
+  container TEXT NOT NULL DEFAULT '',
+  headers TEXT NOT NULL DEFAULT '',
+  seen INTEGER NOT NULL,
+  UNIQUE(title_id, ext_id)
+);
+CREATE INDEX IF NOT EXISTS vod_episodes_title ON vod_episodes(title_id, season, episode);
+CREATE TABLE IF NOT EXISTS vod_downloads(       -- films ('f') and episodes ('e') saved into the recordings folder
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,
+  item_id INTEGER NOT NULL,
+  title_id INTEGER,
+  path TEXT NOT NULL,                             -- relative to the recordings folder
+  status TEXT NOT NULL,                           -- queued, downloading, paused, done, failed, cancelled
+  bytes INTEGER NOT NULL DEFAULT 0,
+  total INTEGER,
+  error TEXT,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL,
+  UNIQUE(kind, item_id)
+);
 CREATE TABLE IF NOT EXISTS users(username TEXT PRIMARY KEY, salt TEXT NOT NULL, hash TEXT NOT NULL, iterations INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, username TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS login_fail(ip TEXT PRIMARY KEY, count INTEGER NOT NULL, until INTEGER NOT NULL);
@@ -219,6 +272,10 @@ def init():
         if "name_manual" not in {r[1] for r in c.execute("PRAGMA table_info(channels)")}:
             c.execute("ALTER TABLE channels ADD COLUMN name_manual INTEGER NOT NULL DEFAULT 0")
             c.commit()
+        for table in ("vod_titles", "vod_episodes"):     # file sizes, for the Plex share (0.4.4)
+            if "size" not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN size INTEGER")
+                c.commit()
     finally:
         c.close()
     try:

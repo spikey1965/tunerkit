@@ -67,3 +67,52 @@ def with_ext_ids(entries):
         seen[base] = n + 1
         e["ext_id"] = base if n == 0 else f"{base}#{n}"
         yield e
+
+
+# ---------------------------------------------------------------- films and series in playlists
+
+_VOD_EXT = (".mp4", ".mkv", ".avi", ".m4v", ".mov", ".wmv", ".webm", ".mpg", ".mpeg")
+_EPISODE = re.compile(r"^(?P<show>.*?)[\s._\-|:]*\bS(?P<s>\d{1,2})\s*[._\- ]?\s*E(?P<e>\d{1,3})\b(?P<rest>.*)$", re.I)
+
+
+def is_vod(url):
+    """A film or episode rather than a live channel: Xtream-style /movie/ or /series/ paths, or a video file."""
+    path = url.split("?", 1)[0].split("#", 1)[0].lower()
+    return "/movie/" in path or "/series/" in path or path.endswith(_VOD_EXT)
+
+
+_PAREN_YEAR = re.compile(r"^(?P<t>.*?)[\s._-]*[(\[](?P<y>(?:19|20)\d\d)[)\]]")
+_JUNK = re.compile(r"[\s._-](?:2160p|1080p|720p|576p|480p|4k|uhd|hevc|x26[45]|h\.?26[45]|web-?dl|web-?rip|webrip|blu-?ray|brrip|bdrip|"
+                   r"hdtv|dvdrip|hdrip|remux|10bit|hdr10?|dv|proper|repack|amzn|nf|dsnp|atvp|hmax|ddp?5[ .]1|aac|multi)(?![a-z0-9])", re.I)
+_END_YEAR = re.compile(r"^(?P<t>.*\D)[\s._(-]+(?P<y>(?:19|20)\d\d)[)]?$")
+
+
+def clean_title(name):
+    """Release-style names to (title, year): 'Bokusa (1977) 1080p BluRay-WORLD' -> ('Bokusa', 1977),
+    'Stand.Up.2025.1080p.HEVC.x265-MeGusta' -> ('Stand Up', 2025). Titles that are only a year (1917) stay as they are."""
+    raw = " ".join((name or "").split())
+    m = _PAREN_YEAR.match(raw)
+    if m and m.group("t").strip(" .-_"):
+        return m.group("t").strip(" .-_"), int(m.group("y"))
+    j = _JUNK.search(raw)
+    t = raw[:j.start()] if j and j.start() > 0 else raw
+    if " " not in t and t.count(".") >= 2:
+        t = t.replace(".", " ")
+    t = t.strip(" .-_")
+    m = _END_YEAR.match(t)
+    if m and re.search(r"[A-Za-z]", m.group("t")):
+        return m.group("t").strip(" .-_("), int(m.group("y"))
+    return t or raw, None
+
+
+def vod_entry(e):
+    """Classify a playlist entry already known to be VOD: ('episode', show, season, episode, title) or ('film', name, year)."""
+    name = " ".join((e.get("name") or "").split())
+    m = _EPISODE.match(name)
+    if m and m.group("show").strip(" -|:."):
+        return ("episode", clean_title(m.group("show").strip(" -|:."))[0], int(m.group("s")), int(m.group("e")),
+                m.group("rest").strip(" -|:."))
+    if "/series/" in e.get("url", "").lower():
+        return ("episode", name, 0, 0, "")
+    title, year = clean_title(name)
+    return ("film", title, year)

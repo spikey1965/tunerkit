@@ -12,12 +12,14 @@ services:
       - TZ=Europe/London                  # CHANGE: your time zone
       - TK_BASE_URL=http://192.168.1.10:8795   # CHANGE: this machine's LAN address. Plex/Jellyfin use it to fetch streams
       # - TK_RECORDINGS=/recordings       # turn on recording (and add the volume below)
+      # - TK_VOD_LIBRARY=/vodlibrary      # films/series as .strm files for Jellyfin or Emby (and add the volume below)
       # - TK_EPG_DAYS=7                   # days of guide kept and served
       # - TK_AUTH=off                     # only if something else (a proxy login) protects the page
       # - TK_TRUSTED_PROXIES=172.16.0.0/12  # behind a reverse proxy: its address or range
     volumes:
       - ./config:/config                  # database and settings
       # - ./recordings:/recordings        # CHANGE to a folder your media server watches
+      # - ./vodlibrary:/vodlibrary        # CHANGE to a folder Jellyfin or Emby can read
     read_only: true
     tmpfs:
       - /tmp

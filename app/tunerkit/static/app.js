@@ -19,8 +19,18 @@ if (live) setInterval(async () => {
       const tr = document.createElement("tr");
       [s.channel, s.source + " · " + s.stream, s.mode, s.viewers.join(", "), Math.round(s.seconds / 60) + " min", s.kbps + " kbit/s"]
         .forEach(v => { const td = document.createElement("td"); td.textContent = v; tr.appendChild(td); });
+      const act = document.createElement("td");
+      if (s.mode === "Plex share") {
+        const f = document.createElement("form"); f.method = "post"; f.action = "/sessions/share-stop"; f.className = "inline";
+        for (const [n, v] of [["source_id", s.source_id], ["item", s.item]]) {
+          const i = document.createElement("input"); i.type = "hidden"; i.name = n; i.value = v; f.appendChild(i);
+        }
+        const b = document.createElement("button"); b.textContent = "Stop"; b.title = "Free this connection now"; f.appendChild(b);
+        act.appendChild(f);
+      }
+      tr.appendChild(act);
       return tr;
-    }) : [(() => { const tr = document.createElement("tr"); const td = document.createElement("td"); td.colSpan = 6; td.className = "mut"; td.textContent = "Nothing playing."; tr.appendChild(td); return tr; })()]));
+    }) : [(() => { const tr = document.createElement("tr"); const td = document.createElement("td"); td.colSpan = 7; td.className = "mut"; td.textContent = "Nothing playing."; tr.appendChild(td); return tr; })()]));
   } catch (_) {}
 }, 5000);
 
@@ -60,4 +70,13 @@ if (player) {
     setAll(function (s) { s.selectedIndex = 1; });
   });
   if (skip) skip.addEventListener("click", function () { setAll(function (s) { s.selectedIndex = 0; }); });
+})();
+
+// Films and series player: say so when the browser can't play the file; go to the next episode at the end
+(function () {
+  var v = document.getElementById("vod-video");
+  if (!v) return;
+  var err = document.getElementById("vod-error");
+  v.addEventListener("error", function () { if (err) err.hidden = false; });
+  if (v.dataset.next) v.addEventListener("ended", function () { location.href = v.dataset.next; });
 })();

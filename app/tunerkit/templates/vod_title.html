@@ -1,0 +1,38 @@
+{% extends "base.html" %}{% block title %}{{ t.name }}{% endblock %}{% block body %}
+{% set section = 'films' if t.kind == 'film' else 'series' %}
+<p><a href="/{{ section }}">← {{ 'Films' if t.kind == 'film' else 'Series' }}</a></p>
+<div class="vod-head">
+<div class="vod-poster">{% if t.poster %}<img src="{{ t.poster }}" alt="" referrerpolicy="no-referrer">{% else %}<span>{{ t.name[:1] }}</span>{% endif %}</div>
+<div class="vod-info">
+<h1>{{ t.name }}{% if t.year %} <span class="mut">({{ t.year }})</span>{% endif %}</h1>
+<p class="small mut">{{ t.category or '' }}{% if t.genre %} · {{ t.genre }}{% endif %}{% if t.rating %} · ★ {{ '%.1f'|format(t.rating) }}{% endif %}{% if t.duration %} · {{ t.duration }}{% endif %} · from {{ t.source_name }}</p>
+{% if t.plot %}<p>{{ t.plot }}</p>{% endif %}
+<div class="row" style="align-items:center">
+{% if t.kind == 'film' %}<a class="btn primary" href="/vod/play/f/{{ t.id }}">▶ Play</a>{% endif %}
+{% if library %}<form method="post" action="/vod/{{ t.id }}/library" class="inline">{% if t.in_library %}<button>Remove from library</button>{% else %}<input type="hidden" name="on" value="1"><button>Add to library</button>{% endif %}</form>{% endif %}
+{% if t.kind == 'film' and dl_on %}{% if dl and dl.status in ('queued','downloading','paused') %}<a class="btn" href="/recordings#downloads">⬇ {{ {'queued':'Queued','downloading':'Downloading','paused':'Paused'}[dl.status] }}{% if dl.total %} {{ (100 * dl.bytes / dl.total)|round|int }}%{% endif %}</a>
+{% elif dl and dl.status == 'done' %}<span class="ok small">✓ Downloaded</span>
+{% else %}<form method="post" action="/vod/{{ t.id }}/download" class="inline"><button title="Save it to your recordings folder, for Plex">⬇ Download</button></form>{% endif %}{% endif %}
+{% if t.kind == 'film' %}<button type="button" class="ghost copy" data-copy="{{ vlc }}" title="For VLC or another player">Copy link</button>{% endif %}
+</div>
+{% if t.kind == 'film' and not browser_ok %}<p class="small warn">This film is a .{{ t.container }} file, which most browsers can't play. Use <b>Copy link</b> and open it in VLC{% if library %}, or add it to your library{% endif %}.</p>{% endif %}
+{% if others %}<p class="small mut">Your source has {{ others|length + 1 }} copies of this film. If this one won't play, try another:
+{% for o in others %}<a href="/vod/play/f/{{ o.id }}">copy {{ loop.index + 1 }}</a>{% if o.container != t.container %} (.{{ o.container }}){% endif %}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+{% if not t.source_enabled %}<p class="small bad">Its source is switched off, so it won't play.</p>{% endif %}
+</div></div>
+
+{% if t.kind == 'series' %}
+<h2>Episodes{% if episode_count %} <span class="mut small">({{ episode_count }})</span>{% endif %}</h2>
+{% if dl_on and episodes %}<div class="row" style="align-items:center;margin-bottom:10px">
+<form method="post" action="/vod/{{ t.id }}/download" class="inline"><input type="hidden" name="season" value="{{ season }}"><input type="hidden" name="back_to" value="/series/{{ t.id }}?season={{ season }}"><button data-confirm="Download all {{ episodes|length }} episodes of {{ 'season ' ~ season if season else 'this series' }}?">⬇ Download {{ 'season ' ~ season if season else 'these' }} ({{ episodes|length }})</button></form>
+{% if seasons|length > 1 %}<form method="post" action="/vod/{{ t.id }}/download" class="inline"><button data-confirm="Download every episode ({{ episode_count }})?">⬇ Download the whole series ({{ episode_count }})</button></form>{% endif %}
+<span class="small mut">Saved to your recordings folder for Plex. Live TV comes first: a download pauses if someone needs the connection.</span></div>{% endif %}
+{% if seasons|length > 1 %}<nav class="tabs">{% for s in seasons %}<a href="/series/{{ t.id }}?season={{ s }}" class="{{ 'on' if s == season }}">{{ 'Season ' ~ s if s else 'Other' }}</a>{% endfor %}</nav>{% endif %}
+<div class="card">{% if episodes %}<table><tbody>
+{% for e in episodes %}<tr><td style="width:80px" class="mut">{% if e.episode %}S{{ '%02d'|format(e.season) }}E{{ '%02d'|format(e.episode) }}{% endif %}</td>
+<td><b>{{ e.name or ('Episode ' ~ e.episode) }}</b>{% if e.plot %}<div class="small mut">{{ e.plot[:220] }}{{ '…' if e.plot|length > 220 }}</div>{% endif %}</td>
+<td class="small mut">{{ e.duration }}</td><td style="width:190px;white-space:nowrap;text-align:right"><a class="btn" href="/vod/play/e/{{ e.id }}">▶ Play</a>
+{% if dl_on %}{% set st = dls.get(e.id) %}{% if st == 'done' %}<span class="ok small" title="Downloaded">✓</span>{% elif st in ('queued','downloading','paused') %}<a class="small" href="/recordings#downloads">⬇ {{ st }}</a>{% else %}<form method="post" action="/vod/{{ t.id }}/download" class="inline"><input type="hidden" name="episode" value="{{ e.id }}"><input type="hidden" name="back_to" value="/series/{{ t.id }}?season={{ season }}"><button title="Download this episode">⬇</button></form>{% endif %}{% endif %}</td></tr>{% endfor %}
+</tbody></table>{% else %}<p class="mut">No episodes found. <a href="/series/{{ t.id }}?refresh=1">Try again</a></p>{% endif %}</div>
+{% endif %}
+{% endblock %}
