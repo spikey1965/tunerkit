@@ -18,6 +18,9 @@ Tunerkit sits between your TV sources and everything that plays them. Add an HDH
 - A separate channel list for each server, with its own numbers and private addresses.
 - Guide matching by XMLTV ID, then by name. You can also pick a match by hand.
 - One connection per channel, shared by everyone watching it. If a channel has several streams and one dies, it moves to the next.
+- Channel logos: see which channels are missing one, upload your own image, paste a link or use the guide's icon. Uploaded logos are kept inside Tunerkit.
+- Tidy names: suggestions for names like "UK: BBC ONE FHD" (tags removed, capitals fixed, or the guide's name). Nothing changes until you pick.
+- A Settings page for addresses, stream timings, the guide and recordings. Changes apply straight away, no restart. You can also change your password and download backups there.
 - A dashboard showing what's playing, failing streams and when each source last refreshed.
 
 It isn't a source of channels. You bring your own: an HDHomeRun or other network tuner, or playlists you're allowed to use. It doesn't remove DRM.
@@ -45,6 +48,8 @@ docker compose up -d
 Images are built for amd64 and arm64: `ghcr.io/spikey1965/tunerkit:latest`.
 
 ### Settings
+
+Most settings can be changed later on Tunerkit's **Settings** page, without a restart. The values below are the starting values; a setting changed on the page wins until you press **Reset**. `TK_RECORDINGS`, `TK_AUTH`, `PUID`/`PGID` and the port can only be set here.
 
 | Variable | Default | What it's for |
 |---|---|---|
@@ -82,6 +87,10 @@ Anyone with these addresses can watch your channels, so keep them private. **Mak
 **A channel won't play in the browser.** Browsers can't play every video format. Channels sent as HEVC (H.265) or MPEG-2 may only play in Plex, Jellyfin or VLC. Plex and Jellyfin convert them for you.
 
 **How many people can watch at once?** As many as your source allows per channel. Everyone on the same channel shares one tuner or connection.
+
+**Where do uploaded logos and backups go?** In `./config/logos` and `./config/backups`. Tunerkit backs up its database once a day and keeps the last 7; the Settings page has a **Back up now** button and download links.
+
+**I forgot my password.** There's no reset email. Stop Tunerkit and copy a backup from `./config/backups` over `./config/tunerkit.db` (one from before the password change), or move `tunerkit.db` away to start again from the setup page.
 
 **Can I put it on the internet?** Don't open the port directly. Use a VPN, or a reverse proxy with its own login in front.
 

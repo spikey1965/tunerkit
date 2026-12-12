@@ -1,0 +1,46 @@
+{% extends "base.html" %}{% block title %}Settings{% endblock %}{% block body %}
+<h1>Settings</h1>
+<p class="lede">Changes apply straight away, with no restart. Values from your compose file are the starting values; <b>Reset</b> goes back to them.</p>
+<nav class="tabs"><a href="#general">General</a><a href="#account">Password</a><a href="#backups">Backups</a><a href="#fixed">Set in the compose file</a></nav>
+
+<form method="post" action="/settings" id="general">
+{% for sec_name, sec_rows in sections %}<h2>{{ sec_name }}</h2>
+<div class="card set-list">{% for r in sec_rows %}
+<div class="set-row{{ ' set-bad' if bad == r.name }}" id="s-{{ r.name }}">
+<div class="set-text"><label for="f-{{ r.name }}"><b>{{ r.label }}</b></label>
+<div class="small mut">{{ r.help }}</div>
+{% if r.changed %}<div class="small">Changed here. Starting value: <span class="url">{{ r.default or '(empty)' }}</span></div>{% endif %}</div>
+<div class="set-input"><input id="f-{{ r.name }}" name="{{ r.name }}" value="{{ r.value }}"{% if r.unit %} inputmode="decimal" class="num"{% endif %}{% if r.name == 'EPG_DEFAULT_TZ' %} list="tzlist"{% endif %}>{% if r.unit %}<span class="mut small">{{ r.unit }}</span>{% endif %}
+{% if r.changed %}<button form="reset-{{ r.name }}" class="ghost small">Reset</button>{% endif %}</div>
+</div>{% endfor %}
+{% if sec_name == 'Streams' %}<div class="set-row"><div class="set-text"><label for="f-merge"><b>Merge streams with the same channel name</b></label>
+<div class="small mut">"UK: BBC One FHD" and "BBC One HD" become one channel, with the extra streams used as back-ups. Applies on the next source refresh.</div></div>
+<div class="set-input"><input type="checkbox" id="f-merge" name="merge" value="1" {{ 'checked' if merge }}></div></div>{% endif %}
+</div>{% endfor %}
+<datalist id="tzlist">{% for z in ['UTC','Europe/London','Europe/Dublin','Europe/Paris','Europe/Berlin','America/New_York','America/Toronto','America/Chicago','America/Los_Angeles','Australia/Sydney','Asia/Dubai'] %}<option value="{{ z }}">{% endfor %}</datalist>
+<div class="save-bar"><button class="primary">Save changes</button></div>
+</form>
+{% for r in rows if r.changed %}<form method="post" action="/settings/reset" id="reset-{{ r.name }}" class="hidden-form"><input type="hidden" name="name" value="{{ r.name }}"></form>{% endfor %}
+
+<h2 id="account">Password</h2>
+<div class="card">{% if auth_on and user %}
+<form method="post" action="/settings/password" class="row">
+<input type="hidden" name="username" value="{{ user }}" autocomplete="username">
+<label>Current password<input type="password" name="current" required autocomplete="current-password"></label>
+<label>New password<input type="password" name="new" required minlength="10" autocomplete="new-password"></label>
+<label>New password again<input type="password" name="again" required minlength="10" autocomplete="new-password"></label>
+<button class="primary">Change password</button></form>
+<p class="small mut">Signed in as {{ user }}. Changing the password signs every browser out, this one too.</p>
+{% else %}<p class="mut">Login is switched off (TK_AUTH=off), so there's no password.</p>{% endif %}</div>
+
+<h2 id="backups">Backups</h2>
+<div class="card"><p class="small mut">Tunerkit backs up its database once a day and keeps the last 7, in {{ fixed[2][1] }}/backups. A backup has your channels, sources, guide links, servers and settings.</p>
+<form method="post" action="/settings/backup" class="inline"><button>Back up now</button></form>
+{% if backups %}<table class="small" style="margin-top:10px"><thead><tr><th>File</th><th>Size</th><th>Made</th><th></th></tr></thead><tbody>
+{% for b in backups %}<tr><td>{{ b.name }}</td><td>{{ '%.1f'|format(b.size / 1048576) }} MB</td><td>{{ b.when|ago }}</td><td><a href="/settings/backup/{{ b.name }}">Download</a></td></tr>{% endfor %}
+</tbody></table>{% else %}<p class="mut">No backups yet.</p>{% endif %}</div>
+
+<h2 id="fixed">Set in the compose file</h2>
+<div class="card"><p class="small mut">These depend on the container itself, so they're changed in your compose file and need a restart.</p>
+<table class="small"><tbody>{% for k, v in fixed %}<tr><th style="width:200px">{{ k }}</th><td class="url">{{ v }}</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

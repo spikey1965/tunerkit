@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block title %}Logos{% endblock %}{% block body %}
+<h1>Logos</h1>
+<p class="lede">{{ on - missing }} of {{ on }} switched-on channels have a logo{% if missing %}, {{ missing }} don't{% endif %}. {{ local }} use an image you uploaded.</p>
+<form method="get" action="/logos" class="row card">
+<label>Show<select name="show"><option value="missing" {{ 'selected' if show == 'missing' }}>Missing a logo</option><option value="all" {{ 'selected' if show != 'missing' }}>All switched-on channels</option></select></label>
+<label>Group<select name="group"><option value="">All groups</option>{% for g in groups %}<option value="{{ g }}" {{ 'selected' if group and g == group }}>{{ g or '(no group)' }}</option>{% endfor %}</select></label>
+<label>Search<input name="q" value="{{ q }}" placeholder="channel name"></label>
+<button>Show</button></form>
+{% if rows %}<div class="logo-grid">
+{% for r in rows %}<div class="logo-tile">
+<a class="logo-box" href="/channels/{{ r.id }}#logo" title="Change the logo">{% if r.logo %}<img src="{{ r.logo }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="mut small">No logo</span>{% endif %}</a>
+<div class="logo-name"><span class="mut">{{ r.number|num }}</span> {{ r.name }}</div>
+<div class="small mut">{{ r.group_title or '(no group)' }}</div>
+<div class="logo-acts"><a class="btn" href="/channels/{{ r.id }}#logo">Change</a>
+{% if r.guide_icon and r.guide_icon != r.logo %}<form method="post" action="/channels/{{ r.id }}/logo" class="inline"><input type="hidden" name="action" value="guide"><input type="hidden" name="back_to" value="{{ request.url.path }}?{{ request.url.query }}"><button title="Use the guide's icon"><img src="{{ r.guide_icon }}" alt="" class="logo-mini" referrerpolicy="no-referrer"> Use guide icon</button></form>{% endif %}
+</div></div>{% endfor %}
+</div>
+{% if pages > 1 %}<div class="pager">{% if page_no > 1 %}<a class="btn" href="/logos?show={{ show }}&group={{ group|urlencode }}&q={{ q|urlencode }}&page_no={{ page_no - 1 }}">◀ Previous</a>{% endif %}
+<span class="mut">Page {{ page_no }} of {{ pages }} ({{ total }} channels)</span>
+{% if page_no < pages %}<a class="btn" href="/logos?show={{ show }}&group={{ group|urlencode }}&q={{ q|urlencode }}&page_no={{ page_no + 1 }}">Next ▶</a>{% endif %}</div>{% endif %}
+{% else %}<div class="card mut">{% if show == 'missing' %}Every channel here has a logo.{% else %}No channels match.{% endif %}</div>{% endif %}
+{% endblock %}

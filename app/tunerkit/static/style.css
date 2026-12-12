@@ -144,3 +144,32 @@ details summary{cursor:pointer;color:var(--acc)}
   .foot-note{margin-left:0}
 }
 [hidden]{display:none!important}
+
+/* logos */
+.logo-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+.logo-tile{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px;display:flex;flex-direction:column;gap:4px;box-shadow:var(--shadow)}
+.logo-box{height:84px;display:flex;align-items:center;justify-content:center;border-radius:var(--r-sm);background:repeating-conic-gradient(var(--card2) 0 25%,var(--card) 0 50%) 0 0/16px 16px;border:1px dashed var(--line2)}
+.logo-box:hover{border-color:var(--acc);text-decoration:none}
+.logo-box img{max-height:68px;max-width:85%;object-fit:contain}
+.logo-name{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.logo-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.logo-acts .btn,.logo-acts button{font-size:12.5px;padding:4px 9px}
+.logo-mini{height:16px;max-width:30px;object-fit:contain}
+.logo-now{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:12px}
+.logo-now .logo-box{width:180px}
+.logo-forms{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.logo-forms form{border:1px solid var(--line);border-radius:var(--r-sm);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.logo-forms b{font-size:13.5px}
+h2[id]{scroll-margin-top:80px}
+
+/* settings */
+.set-list{padding:0}
+.set-row{display:flex;gap:18px;align-items:center;justify-content:space-between;padding:14px 18px;border-top:1px solid var(--line)}
+.set-row:first-child{border-top:0}
+.set-row.set-bad{background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.set-text{flex:1;min-width:0}.set-text b{font-size:14.5px}
+.set-input{display:flex;gap:8px;align-items:center;flex:0 0 auto}
+.set-input input:not([type=checkbox]){width:320px;max-width:60vw}
+.set-input input.num{width:90px}
+.save-bar{position:sticky;bottom:0;padding:12px 0;background:linear-gradient(transparent,var(--bg) 35%);display:flex;justify-content:flex-end}
+.hidden-form{display:none}
+@media (max-width:700px){.set-row{flex-direction:column;align-items:stretch}.set-input input:not([type=checkbox]){width:100%;max-width:none}}

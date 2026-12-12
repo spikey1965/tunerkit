@@ -51,3 +51,13 @@ if (player) {
   }
   kind.addEventListener("change", sync); sync();
 })();
+
+// Tidy names: choose the first suggestion for every row, or clear all choices
+(function () {
+  function setAll(fn) { document.querySelectorAll("select.name-pick").forEach(fn); }
+  var first = document.getElementById("names-first"), skip = document.getElementById("names-skip");
+  if (first) first.addEventListener("click", function () {
+    setAll(function (s) { s.selectedIndex = 1; });
+  });
+  if (skip) skip.addEventListener("click", function () { setAll(function (s) { s.selectedIndex = 0; }); });
+})();

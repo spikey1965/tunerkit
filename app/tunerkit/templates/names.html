@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}Tidy names{% endblock %}{% block body %}
+<h1>Tidy names</h1>
+<p class="lede">Suggested names for switched-on channels: without country and quality tags like "UK:" or "FHD", or the name the guide uses. Nothing changes until you choose and press Apply.</p>
+<nav class="tabs"><a href="/names" class="{{ 'on' if not show }}">Untidy names</a><a href="/names?show=guide" class="{{ 'on' if show == 'guide' }}">Guide names for every channel</a><a href="/names?show=all" class="{{ 'on' if show == 'all' }}">Include names already chosen</a></nav>
+{% if rows %}<form method="post" action="/names">
+<div class="card row" style="align-items:center"><button type="button" id="names-first" class="btn">Choose the first suggestion for all</button><button type="button" id="names-skip" class="btn">Clear choices</button>
+<span class="mut small">{{ rows|length }} channels with a suggestion{% if kept %} · {{ kept }} names you chose are left alone (<a href="/names?show=all">show them too</a>){% endif %}</span>
+<button class="primary" style="margin-left:auto">Apply</button></div>
+<div class="card"><table><thead><tr><th>No.</th><th></th><th>Now</th><th>Change to</th></tr></thead><tbody>
+{% for r, sug in rows %}<tr><td>{{ r.number|num }}</td><td>{% if r.logo %}<img class="logo" src="{{ r.logo }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</td>
+<td><a href="/channels/{{ r.id }}">{{ r.name }}</a><div class="small mut">{{ r.group_title }}</div></td>
+<td><select name="n_{{ r.id }}" class="name-pick"><option value="__skip__">Decide later</option>{% for s, why in sug %}<option value="{{ s }}" data-why="{{ why }}">{{ s }} ({{ why }})</option>{% endfor %}<option value="__keep__">Keep "{{ r.name }}" (stop suggesting)</option></select></td></tr>{% endfor %}
+</tbody></table></div>
+<p><button class="primary">Apply</button></p></form>
+{% else %}<div class="card mut">{% if show == 'guide' %}The guide's names match yours.{% else %}All channel names look tidy.{% endif %}{% if kept %} {{ kept }} names you chose are left alone: <a href="/names?show=all">show them too</a>.{% endif %}</div>{% endif %}
+{% endblock %}

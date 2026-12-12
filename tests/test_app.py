@@ -377,3 +377,124 @@ def test_server_page_shows_its_own_settings(client):
     r = client.get(f"/profiles/{pid}")
     assert r.status_code == 200
     assert 'value="Lounge Plex"' in r.text and "/hdhr/" in r.text and "/o//" not in r.text
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+
+def _on_channel(name="BBC One"):
+    with db.conn() as c:
+        c.execute("UPDATE channels SET enabled=1 WHERE name=?", (name,)); c.commit()
+        return c.execute("SELECT id FROM channels WHERE name=?", (name,)).fetchone()[0]
+
+
+def test_logo_upload_served_and_in_outputs(client, monkeypatch):
+    p = _profile(client)
+    cid = _on_channel()
+    r = client.post(f"/channels/{cid}/logo", data={"action": "upload"}, files={"file": ("x.png", PNG, "image/png")}, follow_redirects=False)
+    assert r.status_code == 303 and "#logo" in r.headers["location"] and "msg=" in r.headers["location"].split("#")[0]
+    with db.conn() as c:
+        logo = c.execute("SELECT logo FROM channels WHERE id=?", (cid,)).fetchone()[0]
+    assert logo.startswith("/l/") and logo.endswith(".png")
+    monkeypatch.setattr(config, "AUTH", True)          # media servers fetch logos without logging in
+    r = client.get(logo)
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content == PNG
+    monkeypatch.setattr(config, "AUTH", False)
+    m3u = client.get(f"/o/{p['token']}/playlist.m3u").text
+    assert f'tvg-logo="http://testserver{logo}"' in m3u
+    assert f'src="http://testserver{logo}"' in client.get(f"/o/{p['token']}/epg.xml").text
+    # saving the channel form keeps the logo; replacing it with a link deletes the stored file
+    client.post(f"/channels/{cid}", data={"name": "BBC One", "enabled": "1"})
+    with db.conn() as c:
+        assert c.execute("SELECT logo FROM channels WHERE id=?", (cid,)).fetchone()[0] == logo
+    client.post(f"/channels/{cid}/logo", data={"action": "url", "url": "https://example.invalid/one.png"})
+    assert client.get(logo).status_code == 404
+
+
+def test_logo_upload_rejects_non_images(client):
+    cid = _on_channel()
+    r = client.post(f"/channels/{cid}/logo", data={"action": "upload"}, files={"file": ("x.png", b"<svg onload=alert(1)>", "image/png")})
+    assert "Use a PNG, JPG, GIF or WebP image." in r.text
+    assert client.get("/l/../tunerkit.db").status_code == 404
+    r = client.post(f"/channels/{cid}/logo", data={"action": "url", "url": "javascript:alert(1)"})
+    assert "starts with http" in r.text
+
+
+def test_logos_page_missing_filter(client):
+    cid = _on_channel("ITV1")                         # no tvg-logo in the sample playlist
+    r = client.get("/logos")
+    assert r.status_code == 200 and f"/channels/{cid}#logo" in r.text
+    client.post(f"/channels/{cid}/logo", data={"action": "url", "url": "https://example.invalid/one.png"})
+    assert f"/channels/{cid}#logo" not in client.get("/logos").text
+    assert f"/channels/{cid}#logo" in client.get("/logos?show=all").text
+
+
+def test_tidy_names(client):
+    cid = _on_channel()
+    with db.conn() as c:
+        c.execute("UPDATE channels SET name='UK: BBC One FHD' WHERE id=?", (cid,)); c.commit()
+    r = client.get("/names")
+    assert r.status_code == 200 and f'name="n_{cid}"' in r.text and ">BBC One (tags removed)<" in r.text
+    r = client.post("/names", data={f"n_{cid}": "BBC One"})
+    assert "Renamed 1 channel." in r.text
+    with db.conn() as c:
+        assert tuple(c.execute("SELECT name, name_manual FROM channels WHERE id=?", (cid,)).fetchone()) == ("BBC One", 1)
+    assert f'name="n_{cid}"' not in client.get("/names").text          # chosen names aren't suggested again
+    # "keep" stops suggestions without renaming; renaming on the channel page counts as chosen too
+    cid2 = _on_channel("ITV1")
+    with db.conn() as c:
+        c.execute("UPDATE channels SET name='ITV1 HD', name_manual=0 WHERE id=?", (cid2,)); c.commit()
+    client.post("/names", data={f"n_{cid2}": "__keep__"})
+    with db.conn() as c:
+        assert tuple(c.execute("SELECT name, name_manual FROM channels WHERE id=?", (cid2,)).fetchone()) == ("ITV1 HD", 1)
+    client.post(f"/channels/{cid}", data={"name": "BBC One London", "enabled": "1"})
+    with db.conn() as c:
+        assert c.execute("SELECT name_manual FROM channels WHERE id=?", (cid,)).fetchone()[0] == 1
+
+
+def test_name_suggestions_keep_numbers_and_fix_capitals(client):
+    from tunerkit import main
+    assert main._unshout("NORTH SPORT 7") == "North Sport 7" and main._unshout("City News") == "City News"
+    assert main._tidy("UK: City Sports UHD") == "City Sports UHD"       # UHD tells channels apart, so it stays
+
+
+def test_settings_save_apply_and_reset(client):
+    assert client.get("/settings").status_code == 200
+    r = client.post("/settings", data={"LINGER": "20", "EPG_DAYS": "3", "BASE_URL": "http://10.0.0.5:8795/", "merge": "1"})
+    assert "Saved 3 changes" in r.text
+    assert config.LINGER == 20.0 and config.EPG_DAYS == 3 and config.BASE_URL == "http://10.0.0.5:8795"
+    p = _profile(client)
+    assert "http://10.0.0.5:8795/s/" in client.get(f"/o/{p['token']}/playlist.m3u").text   # used straight away
+    # a bad value is refused and the old one kept
+    r = client.post("/settings", data={"EPG_DAYS": "99", "EPG_DEFAULT_TZ": "Mars/Base"})
+    assert "Use a number from 1 to 14." in r.text and config.EPG_DAYS == 3
+    # saved values survive a restart (load_config), and Reset goes back to the starting value
+    config.EPG_DAYS = 7
+    db.load_config()
+    assert config.EPG_DAYS == 3
+    client.post("/settings/reset", data={"name": "EPG_DAYS"})
+    assert config.EPG_DAYS == config.ENV_DEFAULTS["EPG_DAYS"]
+    assert client.post("/settings/reset", data={"name": "DATA"}).status_code == 400
+    client.post("/settings/reset", data={"name": "BASE_URL"}); client.post("/settings/reset", data={"name": "LINGER"})
+
+
+def test_settings_password_and_backup(client, monkeypatch):
+    from tunerkit import auth
+    auth.set_password("admin", "first-password-1")
+    monkeypatch.setattr(config, "AUTH", True)
+    tok = auth.check("admin", "first-password-1", "127.0.0.1")
+    client.cookies.set(auth.COOKIE, tok)
+    r = client.post("/settings/password", data={"current": "wrong-one-xx", "new": "second-password-2", "again": "second-password-2"})
+    assert "Wrong password." in r.text
+    r = client.post("/settings/password", data={"current": "first-password-1", "new": "short", "again": "short"})
+    assert "10 or more" in r.text
+    r = client.post("/settings/password", data={"current": "first-password-1", "new": "second-password-2", "again": "second-password-2"},
+                    follow_redirects=False)
+    assert r.headers["location"].startswith("/login")
+    assert auth.check("admin", "second-password-2", "127.0.0.2")
+    monkeypatch.setattr(config, "AUTH", False)
+    r = client.post("/settings/backup")
+    assert "Backed up to tunerkit-" in r.text
+    name = r.text.split("Backed up to ")[1].split(".db")[0] + ".db"
+    assert client.get(f"/settings/backup/{name}").content[:15] == b"SQLite format 3"
+    assert client.get("/settings/backup/..%2Ftunerkit.db").status_code == 404

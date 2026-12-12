@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS channels(
   epg_source_id INTEGER REFERENCES epg_sources(id) ON DELETE SET NULL,
   epg_xml_id TEXT,
   epg_manual INTEGER NOT NULL DEFAULT 0,
+  name_manual INTEGER NOT NULL DEFAULT 0,  -- name chosen by hand or on Tidy names: no more suggestions
   created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS channels_key ON channels(match_key);
@@ -215,6 +216,9 @@ def init():
         if "in_guide" not in cols:
             c.execute("ALTER TABLE profiles ADD COLUMN in_guide INTEGER NOT NULL DEFAULT 1")
             c.commit()
+        if "name_manual" not in {r[1] for r in c.execute("PRAGMA table_info(channels)")}:
+            c.execute("ALTER TABLE channels ADD COLUMN name_manual INTEGER NOT NULL DEFAULT 0")
+            c.commit()
     finally:
         c.close()
     try:
@@ -235,13 +239,20 @@ def set_setting(key, value):
                   (key, str(value)))
 
 
-def backup(keep=7):
+def load_config():
+    """Apply values saved on the Settings page over the environment's."""
+    with conn() as c:
+        saved = {r["key"][4:]: r["value"] for r in c.execute("SELECT key, value FROM settings WHERE key LIKE 'cfg.%'")}
+    config.apply(saved)
+
+
+def backup(keep=7, force=False):
     """Consistent copy of the database to DATA/backups/tunerkit-YYYYMMDD.db (safe to copy while running); keeps the newest `keep`."""
     import time as _t
     d = config.DATA / "backups"
     d.mkdir(parents=True, exist_ok=True)
     target = d / f"tunerkit-{_t.strftime('%Y%m%d')}.db"
-    if target.exists():
+    if target.exists() and not force:
         return None
     tmp = target.with_suffix(".tmp")
     tmp.unlink(missing_ok=True)
@@ -250,7 +261,7 @@ def backup(keep=7):
         c.execute("VACUUM INTO ?", (str(tmp),))
     finally:
         c.close()
-    tmp.rename(target)
+    tmp.replace(target)
     for old in sorted(d.glob("tunerkit-*.db"))[:-keep]:
         old.unlink()
     return target

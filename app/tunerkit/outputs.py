@@ -61,6 +61,11 @@ def stream_url(base, profile, ch):
     return f"{base}/s/{profile['token']}/{ch['id']}.ts"
 
 
+def logo_url(logo, base):
+    """Uploaded logos are stored as /l/<file>; servers and players need the full address."""
+    return f"{base}{logo}" if logo and logo.startswith("/l/") else (logo or "")
+
+
 def _attr(v):
     return (v or "").replace('"', "'").replace("\n", " ").replace("\r", " ")
 
@@ -70,7 +75,7 @@ def m3u(profile, chans, base):
     out = [f'#EXTM3U url-tvg="{epg}" x-tvg-url="{epg}"']
     for ch in chans:
         out.append(
-            f'#EXTINF:-1 tvg-id="{guide_id(ch)}" tvg-name="{_attr(ch["name"])}" tvg-logo="{_attr(ch["logo"])}" '
+            f'#EXTINF:-1 tvg-id="{guide_id(ch)}" tvg-name="{_attr(ch["name"])}" tvg-logo="{_attr(logo_url(ch["logo"], base))}" '
             f'tvg-chno="{ch["guide_number"]}" channel-number="{ch["guide_number"]}" '
             f'group-title="{_attr(ch["group_title"])}",{ch["name"].replace(chr(10), " ")}')
         out.append(stream_url(base, profile, ch))
@@ -81,7 +86,7 @@ def _t(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y%m%d%H%M%S +0000")
 
 
-def xmltv(profile_id, now=None):
+def xmltv(profile_id, now=None, base=""):
     """Generator of XMLTV text chunks for a profile (opens its own DB connection: it runs while streaming)."""
     now = int(now or time.time())
     since = now - 6 * 3600
@@ -92,7 +97,7 @@ def xmltv(profile_id, now=None):
         yield ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE tv SYSTEM "xmltv.dtd">\n'
                f'<tv generator-info-name="Tunerkit {config.VERSION}">\n')
         for ch in chans:
-            icon = f'<icon src={quoteattr(ch["logo"])}/>' if ch["logo"] else ""
+            icon = f'<icon src={quoteattr(logo_url(ch["logo"], base))}/>' if ch["logo"] else ""
             yield (f'<channel id="{guide_id(ch)}"><display-name>{escape(ch["name"])}</display-name>'
                    f'<display-name>{ch["guide_number"]}</display-name>{icon}</channel>\n')
         for ch in chans:

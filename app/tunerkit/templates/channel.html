@@ -6,11 +6,24 @@
 <label>Number<input name="number" value="{{ ch.number|num }}" style="width:90px" placeholder="auto"></label>
 <label>Group<input name="group_title" value="{{ ch.group_title }}" list="groups"></label>
 <datalist id="groups">{% for g in groups %}<option value="{{ g }}">{% endfor %}</datalist>
-<label>Logo URL<input name="logo" value="{{ ch.logo }}" size="35"></label>
 <label><span><input type="checkbox" name="enabled" value="1" {{ 'checked' if ch.enabled }}> Switched on</span></label>
 <label><span><input type="checkbox" name="remux" value="1" {{ 'checked' if ch.remux }}> Always remux with ffmpeg</span></label>
 <button class="primary">Save</button></form>
 <p class="small mut">Remux only if a server can't play the stream as it is. HLS (.m3u8) streams are remuxed automatically.</p></div>
+
+<h2 id="logo">Logo</h2>
+<div class="card"><div class="logo-now"><div class="logo-box">{% if ch.logo %}<img src="{{ ch.logo }}" alt="" referrerpolicy="no-referrer">{% else %}<span class="mut small">No logo</span>{% endif %}</div>
+<div class="small mut">{% if ch.logo and ch.logo.startswith('/l/') %}An image you uploaded, kept inside Tunerkit.{% elif ch.logo %}Loaded from <span class="url">{{ ch.logo[:80] }}{{ '…' if ch.logo|length > 80 }}</span>{% else %}This channel has no logo yet.{% endif %}
+<br><a href="/logos">All logos</a></div></div>
+<div class="logo-forms">
+<form method="post" action="/channels/{{ ch.id }}/logo" enctype="multipart/form-data"><b>Upload an image</b><input type="hidden" name="action" value="upload">
+<input type="file" name="file" accept="image/png,image/jpeg,image/gif,image/webp" required><span class="small mut">PNG, JPG, GIF or WebP, up to 2 MB. A wide logo on a clear background looks best.</span><button class="primary">Upload</button></form>
+<form method="post" action="/channels/{{ ch.id }}/logo"><b>Use a link</b><input type="hidden" name="action" value="url">
+<input name="url" type="url" placeholder="https://…/logo.png" required><button>Save link</button></form>
+<form method="post" action="/channels/{{ ch.id }}/logo"><b>Other options</b>
+{% if guide_icon and guide_icon != ch.logo %}<button name="action" value="guide"><img src="{{ guide_icon }}" alt="" class="logo-mini" referrerpolicy="no-referrer"> Use the guide's icon</button>{% elif not guide_icon %}<span class="small mut">The guide has no icon for this channel.</span>{% endif %}
+{% if ch.logo %}<button name="action" value="clear" class="danger" data-confirm="Remove this channel's logo?">Remove logo</button>{% endif %}</form>
+</div></div>
 
 <h2>Streams (tried in this order)</h2>
 <div class="card"><table><thead><tr><th>#</th><th>Stream</th><th>Source</th><th>Group</th><th>Health</th><th></th></tr></thead><tbody>

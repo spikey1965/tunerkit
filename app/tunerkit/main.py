@@ -3,14 +3,15 @@ import asyncio
 import collections
 import logging
 import math
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
-from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import (HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
                                StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -100,6 +101,7 @@ async def scheduler():
 @asynccontextmanager
 async def lifespan(app):
     db.init()
+    db.load_config()
     await manager.start()
     tasks = [asyncio.create_task(worker()), asyncio.create_task(scheduler()), asyncio.create_task(recorder.loop())]
     yield
@@ -112,7 +114,7 @@ async def lifespan(app):
 app = FastAPI(title="Tunerkit", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
-OPEN = ("/o/", "/s/", "/hdhr/", "/static/")
+OPEN = ("/o/", "/s/", "/hdhr/", "/static/", "/l/")
 OPEN_EXACT = ("/login", "/setup", "/health")
 
 
@@ -159,7 +161,8 @@ def page(request, name, **ctx):
 
 def back(url, msg=None):
     if msg:
-        url += ("&" if "?" in url else "?") + "msg=" + quote(msg)
+        url, hash_, frag = url.partition("#")
+        url += ("&" if "?" in url else "?") + "msg=" + quote(msg) + hash_ + frag
     return RedirectResponse(url, status_code=303)
 
 
@@ -217,6 +220,134 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
     r.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_DAYS * 86400, httponly=True, samesite="lax",
                  secure=request.url.scheme == "https")
     return r
+
+
+# ---------------------------------------------------------------- settings
+
+SETTING_INFO = [
+    # (section, name, label, help, unit)
+    ("Addresses", "BASE_URL", "Tunerkit's address for other servers",
+     "The address Plex, Jellyfin and players use to reach Tunerkit, like http://192.168.1.10:8795. Leave empty to use "
+     "whatever address each request came in on (fine unless a reverse proxy changes it).", ""),
+    ("Addresses", "TRUSTED_PROXIES", "Trusted reverse proxies",
+     "IP addresses or ranges of reverse proxies in front of Tunerkit, comma separated (like 172.16.0.0/12). Only these "
+     "may tell Tunerkit the visitor's real address. Leave empty if you don't use one.", ""),
+    ("Streams", "FIRST_BYTE_TIMEOUT", "Wait for a stream to start",
+     "How long to wait for a stream's first data before trying the channel's next stream.", "seconds"),
+    ("Streams", "LINGER", "Keep a channel open after the last viewer leaves",
+     "Makes flicking back to a channel quicker. Some providers count an open stream as a connection in use.", "seconds"),
+    ("Streams", "USER_AGENT", "User agent",
+     "How Tunerkit names itself to providers. Some providers only accept certain players.", ""),
+    ("TV guide", "EPG_DAYS", "Days of guide to keep and send", "How far ahead the guide goes, 1 to 14 days.", "days"),
+    ("TV guide", "EPG_DEFAULT_TZ", "Time zone for guide data without one",
+     "Used only for guide files whose times have no time zone. Like Europe/London, America/Toronto or UTC.", ""),
+    ("Recordings", "REC_BEFORE", "Start recordings early", "Recordings start this long before the guide's start time.", "seconds"),
+    ("Recordings", "REC_AFTER", "Keep recording after the end",
+     "Recordings run this long past the guide's end time, for programmes that overrun.", "seconds"),
+]
+
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page(request: Request, err: str = "", bad: str = ""):
+    with db.conn() as c:
+        saved = {r["key"][4:]: r["value"] for r in c.execute("SELECT key, value FROM settings WHERE key LIKE 'cfg.%'")}
+        merge = catalog.db_setting(c, "auto_merge", "1") == "1"
+    rows = [dict(section=sec, name=n, label=lab, help=h, unit=u, value=config.show(n),
+                 default=config.show(n, config.ENV_DEFAULTS[n]), changed=n in saved) for sec, n, lab, h, u in SETTING_INFO]
+    bdir = config.DATA / "backups"
+    backups = sorted(bdir.glob("tunerkit-*.db"), reverse=True) if bdir.is_dir() else []
+    backups = [dict(name=b.name, size=b.stat().st_size, when=int(b.stat().st_mtime)) for b in backups]
+    fixed = [("Login", "On" if config.AUTH else "Off (TK_AUTH=off)"),
+             ("Port", str(config.PORT)),
+             ("Data folder", str(config.DATA)),
+             ("Recordings folder", str(config.RECORDINGS) if config.RECORDINGS else "Off (set TK_RECORDINGS to switch recording on)"),
+             ("ffmpeg", config.FFMPEG),
+             ("Version", config.VERSION)]
+    sections = []
+    for r in rows:
+        if not sections or sections[-1][0] != r["section"]:
+            sections.append((r["section"], []))
+        sections[-1][1].append(r)
+    return page(request, "settings.html", rows=rows, sections=sections, merge=merge, backups=backups, fixed=fixed, bad=bad,
+                username=getattr(request.state, "user", None))
+
+
+@app.post("/settings")
+async def settings_save(request: Request):
+    form = await request.form()
+    errors, changed = [], 0
+    with db.conn() as c:
+        for _sec, name, label, _h, _u in SETTING_INFO:
+            if name not in form:
+                continue
+            raw = str(form[name])
+            try:
+                value = config.parse(name, raw)
+            except ValueError as e:
+                errors.append((name, f"{label}: {e}"))
+                continue
+            if config.show(name, value) == config.show(name):
+                continue
+            if config.show(name, value) == config.show(name, config.ENV_DEFAULTS[name]):
+                c.execute("DELETE FROM settings WHERE key=?", (f"cfg.{name}",))
+            else:
+                c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                          (f"cfg.{name}", raw.strip()))
+            changed += 1
+        c.execute("INSERT INTO settings(key,value) VALUES('auto_merge',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                  ("1" if form.get("merge") else "0",))
+    db.load_config()
+    if errors:
+        return back(f"/settings?bad={errors[0][0]}", errors[0][1] + (f" ({len(errors) - 1} more to fix)" if len(errors) > 1 else ""))
+    return back("/settings", f"Saved {changed} change{'s' if changed != 1 else ''}. They apply straight away." if changed else "Saved.")
+
+
+@app.post("/settings/reset")
+def settings_reset(name: str = Form(...)):
+    if name not in config.EDITABLE:
+        raise HTTPException(400)
+    with db.conn() as c:
+        c.execute("DELETE FROM settings WHERE key=?", (f"cfg.{name}",))
+    db.load_config()
+    return back(f"/settings#s-{name}", "Back to the starting value.")
+
+
+@app.post("/settings/password")
+def settings_password(request: Request, current: str = Form(...), new: str = Form(...), again: str = Form(...)):
+    if not config.AUTH:
+        return back("/settings#account", "Login is switched off, so there's no password to change.")
+    user = getattr(request.state, "user", None)
+    if not user:
+        return back("/login")
+    try:
+        auth.check(user, current, auth.client_ip(request))
+    except ValueError as e:
+        return back("/settings#account", str(e).replace("username or ", ""))
+    if len(new) < 10:
+        return back("/settings#account", "Use 10 or more characters for the new password.")
+    if new != again:
+        return back("/settings#account", "The two new passwords don't match.")
+    auth.set_password(user, new)          # signs every browser out, this one too
+    r = back("/login", "Password changed. Sign in with the new one.")
+    r.delete_cookie(auth.COOKIE)
+    return r
+
+
+@app.post("/settings/backup")
+async def settings_backup():
+    made = await asyncio.to_thread(db.backup, 7, True)
+    return back("/settings#backups", f"Backed up to {made.name}." if made else "Backup failed.")
+
+
+@app.get("/settings/backup/{name}")
+def settings_backup_download(name: str):
+    import re as _re
+    if not _re.fullmatch(r"tunerkit-\d{8}\.db", name):
+        raise HTTPException(404)
+    f = config.DATA / "backups" / name
+    if not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="application/octet-stream", filename=name)
 
 
 @app.post("/logout")
@@ -509,13 +640,14 @@ def channel_page(request: Request, cid: int, sq: str = "", eq: str = ""):
         upcoming = c.execute("""SELECT * FROM programmes WHERE source_id=? AND xml_id=? AND stop>? ORDER BY start LIMIT 6""",
                              (ch["epg_source_id"], ch["epg_xml_id"], now)).fetchall() if ch["epg_xml_id"] else []
         groups = [r[0] for r in c.execute("SELECT DISTINCT group_title FROM channels ORDER BY group_title COLLATE NOCASE LIMIT 2000")]
+        guide_icon = _guide_icon(c, ch)
     return page(request, "channel.html", ch=ch, streams=streams, stream_hits=stream_hits, guide_hits=guide_hits,
-                upcoming=upcoming, sq=sq, eq=eq, groups=groups, now=now)
+                upcoming=upcoming, sq=sq, eq=eq, groups=groups, now=now, guide_icon=guide_icon)
 
 
 @app.post("/channels/{cid}")
 def channel_save(cid: int, name: str = Form(...), number: str = Form(""), group_title: str = Form(""),
-                 logo: str = Form(""), enabled: str = Form(""), remux: str = Form("")):
+                 enabled: str = Form(""), remux: str = Form("")):
     try:
         num = float(number) if number.strip() else None
         if num is not None and (num <= 0 or not math.isfinite(num)):
@@ -523,12 +655,230 @@ def channel_save(cid: int, name: str = Form(...), number: str = Form(""), group_
     except ValueError:
         return back(f"/channels/{cid}", "The channel number must be a positive number like 101 or 5.1.")
     with db.conn() as c:
-        _channel(c, cid)
-        c.execute("UPDATE channels SET name=?, number=?, group_title=?, logo=?, enabled=?, remux=? WHERE id=?",
-                  (name.strip() or "Channel", num, group_title.strip(), logo.strip(), 1 if enabled else 0, 1 if remux else 0, cid))
+        old = _channel(c, cid)
+        new_name = name.strip() or "Channel"
+        c.execute("UPDATE channels SET name=?, number=?, group_title=?, enabled=?, remux=?, name_manual=? WHERE id=?",
+                  (new_name, num, group_title.strip(), 1 if enabled else 0, 1 if remux else 0,
+                   1 if (old["name_manual"] or new_name != old["name"]) else 0, cid))
     if enabled:
         enqueue("automap", 0)
     return back(f"/channels/{cid}", "Saved.")
+
+
+# ---------------------------------------------------------------- tidy names
+
+_TIDY_TAGS = None
+
+
+def _tidy(name):
+    """Name without a country prefix or quality tags, keeping UHD/4K (they tell channels apart): 'UK: BBC One FHD' -> 'BBC One'."""
+    global _TIDY_TAGS
+    import re
+    from . import matching
+    if _TIDY_TAGS is None:
+        _TIDY_TAGS = re.compile(r"(?<![a-z0-9])(?:fhd|hd|sd|hevc|h\.?26[45]|1080[pi]?|720p?|576[pi]?|50 ?fps|60 ?fps|raw|backup|vip|hq|lq)(?![a-z0-9])", re.I)
+    t = matching._PREFIX.sub("", name or "")
+    t = _TIDY_TAGS.sub(" ", t)
+    t = re.sub(r"\(\s*\)|\[\s*\]", " ", t)
+    t = " ".join(t.split()).strip(" |:-")
+    return t or (name or "").strip()
+
+
+def _unshout(name):
+    """'NORTH SPORT 7' -> 'North Sport 7': long all-capital words get a capital first letter; short ones (BBC, ITV, UK) stay."""
+    letters = [ch for ch in name if ch.isalpha()]
+    if not letters or not all(ch.isupper() for ch in letters):
+        return name
+    words = {"SKY", "ONE", "TWO", "NEW", "THE", "AND", "OF", "BIG", "RED", "GOLD", "XTRA", "PLUS", "MAX", "WEST", "EAST",
+             "NORTH", "SOUTH", "LIVE", "NEWS", "TRUE", "FOOD", "HOME", "KIDS", "FILM", "GOOD", "GEM", "DAVE",
+             "TALK", "ALBA", "LIGA", "CLUB", "WORLD", "GOLF", "MOVIES", "PLAY", "ZONE", "TIME", "LIFE", "STAR", "BLUE"}
+    def fix(w):
+        core = re.sub(r"[^A-Za-z]", "", w)
+        if (len(core) <= 4 or any(ch.isdigit() for ch in w)) and core not in words:
+            return w                      # BBC, ITV1, CBS, HBO, UK, TV: abbreviations and brands stay in capitals
+        return w[:1] + w[1:].lower()
+    return " ".join(fix(w) for w in name.split())
+
+
+def _looks_untidy(name):
+    letters = [ch for ch in name if ch.isalpha()]
+    shouting = len(letters) > 5 and all(ch.isupper() for ch in letters) and " " in name.strip()
+    return _tidy(name) != name or shouting or "|" in name or ":" in name
+
+
+def _name_suggestions(c, view=""):
+    """Switched-on channels whose name could be tidier: [(row, [(suggestion, why), ...])].
+    view '' = names that look untidy; 'guide' = every channel whose guide calls it something else; 'all' = also names already chosen."""
+    rows = c.execute(f"""SELECT ch.id, ch.name, ch.number, ch.group_title, ch.logo, ch.name_manual, e.display_name AS guide_name
+                         FROM channels ch LEFT JOIN epg_channels e ON e.source_id=ch.epg_source_id AND e.xml_id=ch.epg_xml_id
+                         WHERE ch.enabled=1 {'' if view == 'all' else 'AND ch.name_manual=0'}
+                         ORDER BY ch.number IS NULL, ch.number, ch.name COLLATE NOCASE""").fetchall()
+    taken = {r["name"].lower() for r in rows}
+    taken |= {r[0].lower() for r in c.execute("SELECT name FROM channels WHERE enabled=1")}
+    out = []
+    for r in rows:
+        untidy = _looks_untidy(r["name"])
+        if view != "guide" and not untidy:
+            continue
+        sug = []
+        cands = [(_tidy(r["name"]), "tags removed"), (_unshout(_tidy(r["name"])), "capitals fixed")] if view != "guide" else []
+        if r["guide_name"]:
+            g = _tidy(r["guide_name"])
+            digits = re.findall(r"\d+", _tidy(r["name"]))
+            if all(d in re.findall(r"\d+", g) for d in digits) and "." not in g:   # don't lose "7" in North Sport 7
+                cands.append((g, "the guide's name"))
+        for cand, why in cands:
+            cand = (cand or "").strip()
+            if (cand and cand != r["name"] and (cand.lower() == r["name"].lower() or cand.lower() not in taken)
+                    and cand not in [x for x, _ in sug] and not cand.isdigit()):
+                sug.append((cand, why))
+        if sug:
+            out.append((r, sug))
+    return out
+
+
+@app.get("/names", response_class=HTMLResponse)
+def names_page(request: Request, show: str = ""):
+    show = show if show in ("guide", "all") else ""
+    with db.conn() as c:
+        rows = _name_suggestions(c, show)
+        kept = c.execute("SELECT COUNT(*) FROM channels WHERE enabled=1 AND name_manual=1").fetchone()[0]
+    return page(request, "names.html", rows=rows, show=show, kept=kept)
+
+
+@app.post("/names")
+async def names_apply(request: Request):
+    form = await request.form()
+    renamed = kept = 0
+    with db.conn() as c:
+        for k, v in form.multi_items():
+            if not k.startswith("n_"):
+                continue
+            try:
+                cid = int(k[2:])
+            except ValueError:
+                continue
+            v = str(v).strip()
+            if v == "__keep__":
+                kept += c.execute("UPDATE channels SET name_manual=1 WHERE id=?", (cid,)).rowcount
+            elif v and v != "__skip__":
+                renamed += c.execute("UPDATE channels SET name=?, name_manual=1 WHERE id=?", (v[:200], cid)).rowcount
+    msg = f"Renamed {renamed} channel{'s' if renamed != 1 else ''}." + (f" Kept {kept} name{'s' if kept != 1 else ''} as they are." if kept else "")
+    return back("/names", msg)
+
+
+# ---------------------------------------------------------------- logos
+
+LOGO_TYPES = {b"\x89PNG\r\n\x1a\n": "png", b"\xff\xd8\xff": "jpg", b"GIF87a": "gif", b"GIF89a": "gif"}
+LOGO_MAX = 2 * 1024 * 1024
+LOGO_MIME = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
+
+
+def _logo_kind(head: bytes):
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    for magic, kind in LOGO_TYPES.items():
+        if head.startswith(magic):
+            return kind
+    return None
+
+
+def _drop_uploaded(logo):
+    """Delete a logo file Tunerkit stored itself (/l/<file>) once nothing uses it."""
+    if not (logo or "").startswith("/l/"):
+        return
+    with db.conn() as c:
+        if c.execute("SELECT 1 FROM channels WHERE logo=?", (logo,)).fetchone():
+            return
+    f = (config.DATA / "logos") / logo[3:]
+    if f.parent == (config.DATA / "logos"):
+        f.unlink(missing_ok=True)
+
+
+def _guide_icon(c, ch):
+    if not ch["epg_xml_id"]:
+        return ""
+    r = c.execute("SELECT icon FROM epg_channels WHERE source_id=? AND xml_id=?", (ch["epg_source_id"], ch["epg_xml_id"])).fetchone()
+    return (r["icon"] or "") if r else ""
+
+
+@app.get("/l/{name}")
+def logo_file(name: str):
+    import re as _re
+    if not _re.fullmatch(r"[A-Za-z0-9_-]{1,64}\.(png|jpg|gif|webp)", name):
+        raise HTTPException(404)
+    f = (config.DATA / "logos") / name
+    if not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f, media_type=LOGO_MIME[name.rsplit(".", 1)[1]],
+                        headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/logos", response_class=HTMLResponse)
+def logos_page(request: Request, show: str = "missing", q: str = "", group: str = "", page_no: int = 1):
+    per = 60
+    where, args = ["ch.enabled=1"], []
+    if show == "missing":
+        where.append("coalesce(ch.logo,'')=''")
+    if q.strip():
+        where.append("ch.name LIKE ?"); args.append(f"%{q.strip()}%")
+    if group:
+        where.append("ch.group_title=?"); args.append(group)
+    w = " AND ".join(where)
+    with db.conn() as c:
+        total = c.execute(f"SELECT COUNT(*) FROM channels ch WHERE {w}", args).fetchone()[0]
+        page_no = max(1, min(page_no, (total + per - 1) // per or 1))
+        rows = c.execute(f"""SELECT ch.id, ch.name, ch.number, ch.logo, ch.group_title, e.icon AS guide_icon FROM channels ch
+                             LEFT JOIN epg_channels e ON e.source_id=ch.epg_source_id AND e.xml_id=ch.epg_xml_id
+                             WHERE {w} ORDER BY ch.number IS NULL, ch.number, ch.name COLLATE NOCASE LIMIT ? OFFSET ?""",
+                         args + [per, (page_no - 1) * per]).fetchall()
+        on = c.execute("SELECT COUNT(*) FROM channels WHERE enabled=1").fetchone()[0]
+        missing = c.execute("SELECT COUNT(*) FROM channels WHERE enabled=1 AND coalesce(logo,'')=''").fetchone()[0]
+        local = c.execute("SELECT COUNT(*) FROM channels WHERE enabled=1 AND logo LIKE '/l/%'").fetchone()[0]
+        groups = [r[0] for r in c.execute("""SELECT DISTINCT group_title FROM channels WHERE enabled=1
+                                             ORDER BY group_title COLLATE NOCASE""")]
+    return page(request, "logos.html", rows=rows, total=total, page_no=page_no, pages=(total + per - 1) // per,
+                show=show, q=q, group=group, groups=groups, on=on, missing=missing, local=local)
+
+
+@app.post("/channels/{cid}/logo")
+async def channel_logo(request: Request, cid: int, action: str = Form(...), url: str = Form(""),
+                       file: UploadFile | None = File(None), back_to: str = Form("")):
+    dest = back_to if back_to.startswith("/") and not back_to.startswith("//") else f"/channels/{cid}#logo"
+    with db.conn() as c:
+        ch = _channel(c, cid)
+        old = ch["logo"] or ""
+        if action == "upload":
+            if not file or not file.filename:
+                return back(dest, "Choose an image file first.")
+            data = await file.read(LOGO_MAX + 1)
+            if len(data) > LOGO_MAX:
+                return back(dest, "That image is over 2 MB. Use a smaller one.")
+            kind = _logo_kind(data[:16])
+            if not kind:
+                return back(dest, "Use a PNG, JPG, GIF or WebP image.")
+            (config.DATA / "logos").mkdir(parents=True, exist_ok=True)
+            name = f"{cid}-{secrets.token_hex(6)}.{kind}"
+            ((config.DATA / "logos") / name).write_bytes(data)
+            new, msg = f"/l/{name}", "Logo uploaded."
+        elif action == "url":
+            u = url.strip()
+            if not u.lower().startswith(("http://", "https://")):
+                return back(dest, "Paste a link that starts with http:// or https://.")
+            new, msg = u, "Logo saved."
+        elif action == "guide":
+            new = _guide_icon(c, ch)
+            if not new:
+                return back(dest, "The guide has no icon for this channel.")
+            msg = "Using the guide's icon."
+        elif action == "clear":
+            new, msg = "", "Logo removed."
+        else:
+            raise HTTPException(400)
+        c.execute("UPDATE channels SET logo=? WHERE id=?", (new, cid))
+    if old != new:
+        _drop_uploaded(old)
+    return back(dest, msg)
 
 
 @app.post("/channels/{cid}/streams")
@@ -840,15 +1190,15 @@ def out_m3u(request: Request, token: str):
 
 
 @app.get("/o/{token}/epg.xml")
-def out_epg(token: str):
+def out_epg(request: Request, token: str):
     p = _token_profile(token)
-    return StreamingResponse(outputs.xmltv(p["id"]), media_type="application/xml")
+    return StreamingResponse(outputs.xmltv(p["id"], base=base_url(request)), media_type="application/xml")
 
 
 @app.get("/o/{token}/epg.xml.gz")
-def out_epg_gz(token: str):
+def out_epg_gz(request: Request, token: str):
     p = _token_profile(token)
-    return StreamingResponse(outputs.gzip_chunks(outputs.xmltv(p["id"])), media_type="application/gzip")
+    return StreamingResponse(outputs.gzip_chunks(outputs.xmltv(p["id"], base=base_url(request))), media_type="application/gzip")
 
 
 def _visible(token, cid):
