@@ -21,6 +21,7 @@ Tunerkit sits between your TV sources and everything that plays them. Add an HDH
 - Free TV guides by country, added with one click (EPGShare01, epg.pw), or any XMLTV address of your own.
 - Audio language: pick the language Plex gets on channels that send several, and switch tracks in the browser player.
 - Jellyfin and Emby set themselves up: paste the server's address and an API key, and Tunerkit adds its tuner and guide there.
+- Help as you go: ⓘ bubbles explain settings, and tips suggest what to set up next (a connection limit, a guide, channel numbers, logos, channels that stopped playing).
 - Reorder: drag channels into order, or use ▲ ▼, A to Z, or favourites first.
 - Guide matching by XMLTV ID, then by name. You can also pick a match by hand.
 - One connection per channel, shared by everyone watching it. If a channel has several streams and one dies, it moves to the next.

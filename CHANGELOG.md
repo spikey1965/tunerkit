@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2 (beta)
+- Help bubbles: an ⓘ next to settings that aren't obvious (connection limits, tuners, Plex-friendly audio, audio language, numbering, line-up choices, guide refresh, remux, API keys and more). Tap it for a short explanation. On phones it stays on screen; it closes when you tap elsewhere or press Escape.
+- Tips (💡): Tunerkit looks at how it's set up and suggests the next step, with a button that goes straight to the fix. For example: no connection limit set, no guide or channels without one, no channel numbers, missing logos, channels failing to play, more Plex tuners than your provider allows, Plex-friendly audio off, too many channels for Plex's guide, Jellyfin or Emby not set up yet, no recent backup. The Dashboard lists them and each page shows its own. Hide any you don't want.
+- A one-line intro at the top of each page saying what it's for. Hide them in one click; Settings → Help brings hidden tips and intros back.
+- Channels: a "Failing to play" filter.
+
 ## 0.4.1 (beta)
 - Line-ups for every country Plex has a TV guide for (97), with each country's example postcode shown. The postcode is now optional: leave it empty and the capital's line-ups are used, which is fine for satellite and national line-ups.
 - Better matching:

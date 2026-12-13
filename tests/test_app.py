@@ -805,3 +805,43 @@ def test_media_server_setup(client, monkeypatch, kind):
         assert "goodkey" not in str([tuple(x) for x in c.execute("SELECT * FROM profiles")]) and "goodkey" not in str(
             [tuple(x) for x in c.execute("SELECT * FROM settings")])
     assert state["ran"] == 3
+
+
+def test_tips_intros_and_bubbles(client):
+    from tunerkit import help as helptext, suggestions
+    now = int(time.time())
+    with db.conn() as c:
+        sid = c.execute("INSERT INTO sources(name, kind, url, max_streams) VALUES('Prov','xtream','http://x',0)").lastrowid
+        for i in range(6):
+            st = c.execute("INSERT INTO streams(source_id, ext_id, name, url, last_fail) VALUES(?,?,?,?,?)",
+                           (sid, f"e{i}", f"Ch {i}", f"http://x/{i}.ts", now if i == 0 else None)).lastrowid
+            ch = c.execute("INSERT INTO channels(name, enabled, created) VALUES(?,1,?)", (f"Ch {i}", now)).lastrowid
+            c.execute("INSERT INTO channel_streams(channel_id, stream_id, priority) VALUES(?,?,0)", (ch, st))
+        c.execute("INSERT INTO profiles(name, kind, token, device_id, audio_aac, tuner_count) VALUES('Plex','plex','tk9','EF56',0,4)")
+        c.execute("INSERT INTO profiles(name, kind, token, device_id) VALUES('Jelly','jellyfin','tk8','EF57')")
+    suggestions.forget()
+    ids = {t["id"] for t in suggestions.current()}
+    assert {f"max-{sid}", "numbers", "logos", "failing", "aac-1", "connect-2"} <= ids and ids & {"no-guide", "noguide"}, ids
+    r = client.get("/")
+    assert "Tips for you" in r.text and "Set Max connections" in r.text and 'class="intro"' in r.text
+    r = client.get("/sources")
+    assert "has no connection limit" in r.text and 'class="tip-btn"' in r.text and "Most allow 1 or 2" not in r.text
+    assert "most allow 1 or 2" in r.text                  # the bubble text is in the page (hidden until tapped)
+    assert "failed to play" not in r.text                 # other pages' tips stay on their pages
+    r = client.get("/channels?state=failing")
+    assert "Ch 0" in r.text and "Ch 1</a>" not in r.text
+    for t in suggestions.current():
+        if t["id"].startswith("max-"):
+            client.post("/tips/hide", data={"tip": t["id"], "next": "/sources"})
+    assert "has no connection limit" not in client.get("/sources").text
+    client.post("/tips/hide", data={"tip": "intros", "next": "/"})
+    assert 'class="intro"' not in client.get("/sources").text
+    r = client.post("/tips/show-all")
+    assert "back on" in r.text and "has no connection limit" in client.get("/sources").text
+    assert client.post("/tips/hide", data={"tip": "x", "next": "//evil.example"}).url.path == "/"
+    assert helptext.intro("/channels/lineups").startswith("Give your channels") and helptext.intro("/start") == ""
+    assert helptext.intro("/channels/5").startswith("Everything about one channel") and helptext.tip("nope") == ""
+    for k in helptext.TIPS:                               # every bubble is used somewhere
+        import pathlib
+        tpl = pathlib.Path(helptext.__file__).parent / "templates"
+        assert any(f"tip('{k}')" in f.read_text() for f in tpl.glob("*.html")), k

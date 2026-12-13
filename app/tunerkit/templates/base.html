@@ -32,6 +32,9 @@
 </header>{% endif %}
 <main class="{% block main_class %}{% endblock %}">
 {% if flash %}<div class="flash">{{ flash }}</div>{% endif %}
+{% from "_tips.html" import tipcard %}
+{% if page_intro %}<div class="intro"><span>{{ page_intro }}</span><form method="post" action="/tips/hide" class="inline"><input type="hidden" name="tip" value="intros"><input type="hidden" name="next" value="{{ request.url.path }}"><button class="ghost small" title="Hide these one-line intros on every page (Settings brings them back)">Hide intros</button></form></div>{% endif %}
+{% for t in page_tips %}{{ tipcard(t, request.url.path) }}{% endfor %}
 {% block body %}{% endblock %}
 </main>
 <footer class="foot">

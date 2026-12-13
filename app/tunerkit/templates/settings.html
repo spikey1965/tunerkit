@@ -65,6 +65,9 @@ When you create the Plex library, open its Advanced tab before the first scan an
 <p class="small mut">Signed in as {{ user }}. Changing the password signs every browser out, this one too.</p>
 {% else %}<p class="mut">Login is switched off (TK_AUTH=off), so there's no password.</p>{% endif %}</div>
 
+<h2 id="help">Help</h2>
+<div class="card"><p>Tunerkit shows a one-line intro at the top of each page, tips for what to set up next (💡), and <span class="tip"><span class="tip-btn" aria-hidden="true">i</span></span> bubbles that explain a setting when you tap them. Hidden tips and intros come back with this button.</p>
+<form method="post" action="/tips/show-all" class="inline"><button>Show hidden tips and intros again</button></form></div>
 <h2 id="backups">Backups</h2>
 <div class="card"><p class="small mut">Tunerkit backs up its database once a day and keeps the last 7, in {{ fixed[2][1] }}/backups. A backup has your channels, sources, guide links, servers and settings.</p>
 <form method="post" action="/settings/backup" class="inline"><button>Back up now</button></form>

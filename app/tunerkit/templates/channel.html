@@ -3,11 +3,11 @@
 <h1>{% if ch.logo %}<img class="logo" src="{{ ch.logo }}" alt="" referrerpolicy="no-referrer"> {% endif %}{{ ch.name }} <a class="btn" href="/watch/{{ ch.id }}">▶ Watch</a></h1>
 <div class="card"><form method="post" action="/channels/{{ ch.id }}" class="row">
 <label>Name<input name="name" value="{{ ch.name }}" required></label>
-<label>Number<input name="number" value="{{ ch.number|num }}" style="width:90px" placeholder="auto"></label>
-<label>Group<input name="group_title" value="{{ ch.group_title }}" list="groups"></label>
+<label><span class="lbl">Number {{ tip('channel_number') }}</span><input name="number" value="{{ ch.number|num }}" style="width:90px" placeholder="auto"></label>
+<label><span class="lbl">Group {{ tip('channel_group') }}</span><input name="group_title" value="{{ ch.group_title }}" list="groups"></label>
 <datalist id="groups">{% for g in groups %}<option value="{{ g }}">{% endfor %}</datalist>
 <label><span><input type="checkbox" name="enabled" value="1" {{ 'checked' if ch.enabled }}> Switched on</span></label>
-<label><span><input type="checkbox" name="remux" value="1" {{ 'checked' if ch.remux }}> Always remux with ffmpeg</span></label>
+<label><span><input type="checkbox" name="remux" value="1" {{ 'checked' if ch.remux }}> Always remux with ffmpeg {{ tip('remux') }}</span></label>
 <button class="primary">Save</button></form>
 <p class="small mut">Remux only if a server can't play the stream as it is. HLS (.m3u8) streams are remuxed automatically.</p></div>
 

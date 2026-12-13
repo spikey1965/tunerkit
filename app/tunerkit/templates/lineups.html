@@ -30,13 +30,13 @@
 <div class="card">
 <h2>{{ cur.title }}</h2>
 <form method="get" action="/channels/lineups" class="row"><input type="hidden" name="lineup" value="{{ cur.id }}">
-<label>Channels to number<select name="scope">{% for v, t in scopes %}<option value="{{ v }}" {{ 'selected' if v == scope }}>{{ t }}</option>{% endfor %}</select></label>
+<label><span class="lbl">Channels to number {{ tip('lineup_scope') }}</span><select name="scope">{% for v, t in scopes %}<option value="{{ v }}" {{ 'selected' if v == scope }}>{{ t }}</option>{% endfor %}</select></label>
 <button>Show</button><span class="small mut">Pick the server or group with your UK channels, so Australian "Nine" isn't matched to a UK channel.</span></form>
 {% if rows %}
 <p><b>{{ matched }}</b> of your {{ rows|length }} switched-on channels matched. Check the list: untick anything that's wrong, or type a different number. Near matches (marked <span class="tag">check</span>) and extra copies of the same channel (regional or backup versions, which would get .1, .2...) start unticked.</p>
 <form method="post" action="/channels/lineups/{{ cur.id }}/apply">
 <input type="hidden" name="scope" value="{{ scope }}">
-<table class="lineup-plan"><tr><th></th><th>Your channel</th><th>Now</th><th>New number</th><th>{{ cur.title.split(' (')[0] }} channel</th></tr>
+<table class="lineup-plan"><tr><th>{{ tip('lineup_check') }}</th><th>Your channel</th><th>Now</th><th>New number</th><th>{{ cur.title.split(' (')[0] }} channel</th></tr>
 {% for r in rows if r.new is not none %}<tr>
 <td><input type="checkbox" name="use_{{ r.ch.id }}" value="1" {{ 'checked' if r.how != 'close' and not r.dup }} aria-label="Use"></td>
 <td>{{ r.ch.name }}{% if r.ch.group_title %} <span class="small mut">{{ r.ch.group_title }}</span>{% endif %}</td>
@@ -52,6 +52,7 @@
 <div class="ro-save">
 <label><input type="radio" name="rest" value="keep" checked> Leave the other channels' numbers alone</label>
 <label><input type="radio" name="rest" value="move"> Number the other channels from <input name="rest_from" type="number" min="0" step="1" value="{{ rest_from }}"></label>
+{{ tip('lineup_rest') }}
 <button class="primary">Renumber ticked channels</button></div>
 </form>
 {% else %}<p class="mut">No switched-on channels in that choice.</p>{% endif %}

@@ -1,0 +1,3 @@
+{% macro tipcard(t, here) %}<div class="sugg"><span class="sugg-i" aria-hidden="true">💡</span><span class="sugg-t">{{ t.text }}</span>
+<a class="btn" href="{{ t.href }}">{{ t.label }}</a>
+<form method="post" action="/tips/hide" class="inline"><input type="hidden" name="tip" value="{{ t.id }}"><input type="hidden" name="next" value="{{ here }}"><button class="ghost small" title="Don't show this tip again">Hide</button></form></div>{% endmacro %}

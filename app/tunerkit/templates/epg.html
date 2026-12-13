@@ -24,7 +24,7 @@
 <p class="small mut">Or add any other XMLTV address or file:</p>
 <form method="post" action="/epg/add" class="row">
 <label>Name<input name="name" required></label>
-<label>XMLTV URL or file (.xml or .xml.gz)<input name="url" size="50" required></label>
-<label>Refresh every (hours)<input name="refresh_hours" type="number" min="0" value="24" style="width:80px"></label>
+<label><span class="lbl">XMLTV URL or file (.xml or .xml.gz) {{ tip('epg_url') }}</span><input name="url" size="50" required></label>
+<label><span class="lbl">Refresh every (hours) {{ tip('epg_refresh') }}</span><input name="refresh_hours" type="number" min="0" value="24" style="width:80px"></label>
 <button class="primary">Add</button></form></div>
 {% endblock %}

@@ -4,7 +4,7 @@
 <label>Search<input name="q" value="{{ q }}" placeholder="name"></label>
 <label>Group<select name="group"><option value="">All groups</option>
 {% for g in groups %}<option value="{{ g.group_title }}" {{ 'selected' if group and g.group_title == group }}>{{ g.group_title or '(no group)' }} ({{ g.on_n }}/{{ g.n }})</option>{% endfor %}</select></label>
-<label>Show<select name="state">{% for v, t in [('all','All'),('on','Switched on'),('off','Switched off'),('noguide','On, no guide'),('nostreams','No streams')] %}
+<label><span class="lbl">Show {{ tip('channel_state') }}</span><select name="state">{% for v, t in [('all','All'),('on','Switched on'),('off','Switched off'),('noguide','On, no guide'),('nostreams','No streams'),('failing','Failing to play')] %}
 <option value="{{ v }}" {{ 'selected' if v == state }}>{{ t }}</option>{% endfor %}</select></label>
 <button>Filter</button></form>
 
@@ -13,7 +13,7 @@
 <form method="post" action="/channels/group" class="inline"><input type="hidden" name="group" value="{{ group }}"><input type="hidden" name="action" value="enable"><button>Switch all on</button></form>
 <form method="post" action="/channels/group" class="inline"><input type="hidden" name="group" value="{{ group }}"><input type="hidden" name="action" value="disable"><button>Switch all off</button></form>
 <form method="post" action="/channels/group" class="row"><input type="hidden" name="group" value="{{ group }}"><input type="hidden" name="action" value="number">
-<label>Number the switched-on ones from<input name="start" type="number" min="1" style="width:100px"></label><button>Number</button></form>
+<label><span class="lbl">Number the switched-on ones from {{ tip('number_from') }}</span><input name="start" type="number" min="1" style="width:100px"></label><button>Number</button></form>
 </div>{% endif %}
 
 <form method="post" action="/channels/bulk">

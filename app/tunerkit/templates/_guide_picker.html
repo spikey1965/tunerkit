@@ -1,4 +1,4 @@
 <form method="post" action="{{ guide_action }}" class="row guide-pick">
-<label>Free guide for your country<select name="url">{% for country, items in guide_list %}<optgroup label="{{ country }}">{% for label, url in items %}<option value="{{ url }}">{{ country }}: {{ label }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+<label><span class="lbl">Free guide for your country {{ tip('free_guide') }}</span><select name="url">{% for country, items in guide_list %}<optgroup label="{{ country }}">{% for label, url in items %}<option value="{{ url }}">{{ country }}: {{ label }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
 <button>Add this guide</button></form>
 <p class="small mut">Free guides from <a href="https://epgshare01.online" target="_blank" rel="noopener">EPGShare01</a> and <a href="https://epg.pw" target="_blank" rel="noopener">epg.pw</a>, run by volunteers. You can add more than one; Tunerkit uses whichever matches each channel. Big guides take a minute to load.</p>

@@ -20,7 +20,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import audio, auth, catalog, config, db, downloads, guides, lineups, mediaservers, outputs, recorder, tvguide, vod
+from . import audio, auth, catalog, config, db, downloads, guides, help as helptext, lineups, mediaservers, suggestions, outputs, recorder, tvguide, vod
 from .parsers import xtream
 from .proxy import NoStream, manager
 from .redact import redact
@@ -29,6 +29,7 @@ log = logging.getLogger("tunerkit")
 HERE = Path(__file__).parent
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals["version"] = config.VERSION
+templates.env.globals["tip"] = helptext.tip
 templates.env.filters["num"] = outputs.fmt_number
 
 
@@ -208,10 +209,15 @@ def _vod_menu():
 def page(request, name, **ctx):
     ctx.update(request=request, user=request.state.user, auth_on=config.AUTH, flash=request.query_params.get("msg"),
                watching=sum(1 for s in manager.info() if s["viewers"]) + len(vod.usage.info()), vod_menu=_vod_menu())
+    if request.state.user or not config.AUTH:
+        path = request.url.path
+        ctx.setdefault("page_tips", suggestions.for_page(path) if path != "/" else [])
+        ctx.setdefault("page_intro", helptext.intro(path) if db.get_setting("intros", "on") != "off" else "")
     return templates.TemplateResponse(request, name, ctx)
 
 
 def back(url, msg=None):
+    suggestions.forget()                     # something changed: work the tips out again
     if msg:
         url, hash_, frag = url.partition("#")
         url += ("&" if "?" in url else "?") + "msg=" + quote(msg) + hash_ + frag
@@ -616,6 +622,21 @@ def settings_vod_library():
     return back("/settings#vod", "Writing the library in the background. The Dashboard's job list shows when it's done.")
 
 
+@app.post("/tips/hide")
+def tips_hide(tip: str = Form(""), next: str = Form("/")):
+    if tip == "intros":
+        db.set_setting("intros", "off")
+    elif tip:
+        suggestions.hide(tip[:60])
+    return back(_safe_next(next))
+
+
+@app.post("/tips/show-all")
+def tips_show_all():
+    suggestions.show_all()
+    return back("/settings#help", "Tips and page intros are back on.")
+
+
 @app.post("/settings/backup")
 async def settings_backup():
     made = await asyncio.to_thread(db.backup, 7, True)
@@ -661,7 +682,7 @@ def dashboard(request: Request):
         sources = c.execute("SELECT * FROM sources ORDER BY name").fetchall()
         epgs = c.execute("SELECT * FROM epg_sources ORDER BY name").fetchall()
         profiles = c.execute("SELECT * FROM profiles ORDER BY name").fetchall()
-    return page(request, "dashboard.html", stats=stats, nostreams=nostreams, failing=failing, sources=sources,
+    return page(request, "dashboard.html", dash_tips=suggestions.current(), stats=stats, nostreams=nostreams, failing=failing, sources=sources,
                 epgs=epgs, profiles=profiles, sessions=manager.info() + vod.usage.info(), job_log=list(job_log),
                 running=running.get("job"), queued=len(queued), base=base_url(request))
 
@@ -845,6 +866,11 @@ def channels_page(request: Request, q: str = "", group: str = "", state: str = "
         where.append("ch.enabled=1 AND ch.epg_xml_id IS NULL")
     elif state == "nostreams":
         where.append("NOT EXISTS (SELECT 1 FROM channel_streams x WHERE x.channel_id=ch.id)")
+    elif state == "failing":                 # every stream failed in the last day and hasn't played since
+        where.append("""ch.enabled=1 AND EXISTS (SELECT 1 FROM channel_streams x WHERE x.channel_id=ch.id)
+                        AND NOT EXISTS (SELECT 1 FROM channel_streams x JOIN streams s ON s.id=x.stream_id WHERE x.channel_id=ch.id
+                            AND (s.last_fail IS NULL OR s.last_fail < ? OR coalesce(s.last_ok, 0) > s.last_fail))""")
+        args.append(int(time.time()) - suggestions.FAILING_HOURS * 3600)
     w = ("WHERE " + " AND ".join(where)) if where else ""
     with db.conn() as c:
         total = c.execute(f"SELECT COUNT(*) FROM channels ch {w}", args).fetchone()[0]

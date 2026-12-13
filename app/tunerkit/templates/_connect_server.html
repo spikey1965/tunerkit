@@ -6,8 +6,8 @@ Tunerkit uses it once and doesn't keep it; you can delete it afterwards. Pressin
 <form method="post" action="/profiles/{{ p.id }}/connect" class="row">
 <input type="hidden" name="next" value="{{ connect_next or '/profiles/%d#connect' % p.id }}">
 <label>{{ K }} address<input name="server" value="{{ p.media_server }}" placeholder="http://192.168.1.10:{{ '8096' }}" required></label>
-<label>API key<input name="key" type="password" autocomplete="off" required></label>
-<label>Tunerkit address as {{ K }} sees it <input name="tk_base" value="{{ base }}"></label>
+<label><span class="lbl">API key {{ tip('api_key') }}</span><input name="key" type="password" autocomplete="off" required></label>
+<label><span class="lbl">Tunerkit address as {{ K }} sees it {{ tip('tk_base') }}</span><input name="tk_base" value="{{ base }}"></label>
 <button class="primary">Set it up</button></form>
 <p class="small mut">Change the Tunerkit address only if {{ K }} reaches Tunerkit another way (for example by a Docker network name).</p>
 </div>{% endif %}

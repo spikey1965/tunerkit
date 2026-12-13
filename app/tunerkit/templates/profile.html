@@ -3,7 +3,7 @@
 <h1>{{ p.name }}</h1>
 <div class="card"><h2 style="margin-top:0">Addresses for {{ p.kind|capitalize if p.kind != 'generic' else 'your player' }}</h2>
 {% include "_server_addresses.html" %}
-<form method="post" action="/profiles/{{ p.id }}/token" data-confirm="Make new addresses? The current ones stop working."><button>Make new addresses</button></form>
+<form method="post" action="/profiles/{{ p.id }}/token" data-confirm="Make new addresses? The current ones stop working."><button>Make new addresses</button> {{ tip('new_addresses') }}</form>
 </div>
 
 {% include "_connect_server.html" %}
@@ -12,17 +12,17 @@
 <div class="row">
 <label>Name<input name="name" value="{{ p.name }}"></label>
 <label>Server<select name="kind">{% for k, t in [('plex','Plex'),('jellyfin','Jellyfin'),('emby','Emby'),('generic','Player app')] %}<option value="{{ k }}" {{ 'selected' if k == p.kind }}>{{ t }}</option>{% endfor %}</select></label>
-<label>Numbering<select name="numbering"><option value="channel" {{ 'selected' if p.numbering == 'channel' }}>Use channel numbers (blanks filled in)</option><option value="sequential" {{ 'selected' if p.numbering == 'sequential' }}>Count up from the start number</option></select></label>
+<label><span class="lbl">Numbering {{ tip('numbering') }}</span><select name="numbering"><option value="channel" {{ 'selected' if p.numbering == 'channel' }}>Use channel numbers (blanks filled in)</option><option value="sequential" {{ 'selected' if p.numbering == 'sequential' }}>Count up from the start number</option></select></label>
 <label>Start number<input name="start_number" type="number" min="1" value="{{ p.start_number }}" style="width:90px"></label>
-<label>Tuners shown to Plex<input name="tuner_count" type="number" min="1" max="32" value="{{ p.tuner_count }}" style="width:70px"></label>
-<label><span><input type="checkbox" name="dummy_epg" value="1" {{ 'checked' if p.dummy_epg }}> Placeholder guide for channels with none</span></label>
-<label><span><input type="checkbox" name="audio_aac" value="1" {{ 'checked' if p.audio_aac }}> Plex-friendly audio (convert to AAC stereo)</span></label>
-<label>Audio language<select name="audio_lang"><option value="">The channel's first track</option>{% for code, name, _ in languages %}<option value="{{ code }}" {{ 'selected' if p.audio_lang == code }}>{{ name }}</option>{% endfor %}</select></label>
-<label><span><input type="checkbox" name="in_guide" value="1" {{ 'checked' if p.in_guide }}> Show in the TV Guide</span></label>
+<label><span class="lbl">Tuners shown to Plex {{ tip('tuner_count') }}</span><input name="tuner_count" type="number" min="1" max="32" value="{{ p.tuner_count }}" style="width:70px"></label>
+<label><span><input type="checkbox" name="dummy_epg" value="1" {{ 'checked' if p.dummy_epg }}> Placeholder guide for channels with none {{ tip('dummy_epg') }}</span></label>
+<label><span><input type="checkbox" name="audio_aac" value="1" {{ 'checked' if p.audio_aac }}> Plex-friendly audio (convert to AAC stereo) {{ tip('audio_aac') }}</span></label>
+<label><span class="lbl">Audio language {{ tip('audio_lang') }}</span><select name="audio_lang"><option value="">The channel's first track</option>{% for code, name, _ in languages %}<option value="{{ code }}" {{ 'selected' if p.audio_lang == code }}>{{ name }}</option>{% endfor %}</select></label>
+<label><span><input type="checkbox" name="in_guide" value="1" {{ 'checked' if p.in_guide }}> Show in the TV Guide {{ tip('in_guide') }}</span></label>
 </div>
 <p class="small mut">Audio language is used with Plex-friendly audio, which keeps one track: where a channel sends several languages, this one plays (from the second time it's tuned; Tunerkit learns each channel's languages as it plays). Without it, every track is passed on, and Jellyfin, Emby and most players pick by their own language setting.</p>
 <h3>Groups</h3>
-<label><input type="checkbox" name="all_groups" value="1" {{ 'checked' if p.all_groups }}> Every switched-on channel (ignore the ticks below)</label>
+<label><input type="checkbox" name="all_groups" value="1" {{ 'checked' if p.all_groups }}> Every switched-on channel (ignore the ticks below)</label> {{ tip('all_groups') }}
 <input type="hidden" name="groups_sent" value="1">
 <div class="groups small" style="margin-top:8px">{% for g in groups %}<label><input type="checkbox" name="groups" value="{{ g.group_title }}" {{ 'checked' if g.group_title in chosen }}> {{ g.group_title or '(no group)' }} <span class="mut">({{ g.n }})</span></label>{% else %}<span class="mut">Switch some channels on first.</span>{% endfor %}</div>
 <p><button class="primary">Save</button></p></form>

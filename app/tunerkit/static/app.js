@@ -167,3 +167,38 @@ document.querySelectorAll("select.country-pick").forEach(sel => sel.addEventList
   const box = sel.form && sel.form.querySelector(".postcode-pick");
   if (box) { box.placeholder = sel.selectedOptions[0].dataset.example || "postcode"; box.value = ""; }
 }));
+
+// info bubbles: tap ⓘ to open, tap anywhere else or press Escape to close; kept on screen
+(function () {
+  function closeAll(except) {
+    document.querySelectorAll(".tip-btn[aria-expanded='true']").forEach(function (b) {
+      if (b === except) return;
+      b.setAttribute("aria-expanded", "false");
+      var box = b.parentNode.querySelector(".tip-box"); if (box) box.hidden = true;
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest(".tip-btn");
+    if (!b) { if (!(e.target.closest && e.target.closest(".tip-box"))) closeAll(); return; }
+    e.preventDefault(); e.stopPropagation();
+    var box = b.parentNode.querySelector(".tip-box"); if (!box) return;
+    var open = b.getAttribute("aria-expanded") !== "true";
+    closeAll(b);
+    b.setAttribute("aria-expanded", open ? "true" : "false");
+    box.hidden = !open;
+    if (open) place(b, box);
+  });
+  // placed on screen next to the ⓘ, moved left or above when there's no room
+  function place(b, box) {
+    var r = b.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight, vw = document.documentElement.clientWidth;
+    var left = Math.max(8, Math.min(r.left - 10, vw - w - 8)), top = r.bottom + 8;
+    var up = top + h > window.innerHeight - 8 && r.top - h - 8 > 0;
+    if (up) top = r.top - h - 8;
+    box.classList.toggle("up", up);
+    box.style.left = left + "px"; box.style.top = top + "px";
+    box.style.setProperty("--ax", Math.max(10, Math.min(w - 10, r.left + r.width / 2 - left)) + "px");
+  }
+  window.addEventListener("scroll", function () { closeAll(); }, { passive: true });
+  window.addEventListener("resize", function () { closeAll(); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeAll(); });
+})();

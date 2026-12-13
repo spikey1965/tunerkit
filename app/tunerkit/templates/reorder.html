@@ -25,6 +25,7 @@
 <span class="ro-btns"><button type="button" data-move="top" title="Move to the top">⤒</button><button type="button" data-move="up" title="Move up" aria-label="Move up">▲</button><button type="button" data-move="down" title="Move down" aria-label="Move down">▼</button><button type="button" data-move="bottom" title="Move to the bottom">⤓</button></span></li>
 {% endfor %}</ol>
 <div class="ro-save">
+{{ tip('reorder_mode') }}
 <label><input type="radio" name="mode" value="keep" checked> Keep their numbers, just change which channel has which</label>
 <label><input type="radio" name="mode" value="start"> Number them from <input name="start" type="number" min="0" step="1" placeholder="{{ (rows[0].number|num) if rows[0].number is not none else 1 }}"></label>
 <button class="primary">Save order</button></div>
