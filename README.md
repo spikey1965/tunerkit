@@ -6,7 +6,7 @@
 
 Tunerkit sits between your TV sources and everything that plays them. Add an HDHomeRun tuner or an M3U playlist once, choose the channels, and Tunerkit gives every app the same tidy channel list with a guide.
 
-> **Beta (0.5.1).** Tested in Docker on Debian 13 and TrueNAS with Plex (as a tuner and through the Plex share) and Jellyfin 12.4, with an HDHomeRun CONNECT DUO's Freeview channel list, and with an Xtream Codes login's catalogue of about 19,000 films and 4,000 series. Please report anything that goes wrong.
+> **Beta (0.5.2).** Tested in Docker on Debian 13 and TrueNAS with Plex (as a tuner and through the Plex share) and Jellyfin 12.4, with an HDHomeRun CONNECT DUO's Freeview channel list, and with an Xtream Codes login's catalogue of about 19,000 films and 4,000 series. Please report anything that goes wrong.
 
 ## What it does
 
@@ -17,7 +17,7 @@ Tunerkit sits between your TV sources and everything that plays them. Add an HDH
 - An M3U playlist and XMLTV guide for Jellyfin, Emby and player apps (Kodi, TiviMate, VLC).
 - A separate channel list for each server, with its own numbers and private addresses.
 - Accounts: add people as admins or viewers. A viewer gets the TV guide, the player and their own recordings (and films and series if you allow it) for the channels of one server's list, and nothing else.
-- An Xtream Codes login for apps like TiviMate and IPTV Smarters. Each account makes its own app password and gets its own channel list and guide.
+- An Xtream Codes login for apps like TiviMate and IPTV Smarters. Each account makes its own app password and gets its own channel list and guide, plus films and series if you allow it.
 - Catch-up (beta): when your IPTV provider keeps an archive of a channel, shows you missed play again from the TV guide, and in Xtream apps such as TiviMate. Read from Xtream logins and from playlists with catchup tags.
 - An app for your phone or computer: Get the app puts Tunerkit on your home screen or desktop, opening straight to the TV guide (needs an https:// address).
 - Transcoding, if you want it: a server can get its channels as 1080p, 720p or 480p H.264 with AAC stereo sound, for weak players or slow links. On the CPU, or on an Intel, AMD or NVIDIA graphics chip.
@@ -110,6 +110,7 @@ If a source offers films and series, Tunerkit lists them on its **Films** and **
 - **Watch:** open a film or episode and press Play. Most films are H.264 and play in any browser; for the rest, **Copy link** gives an address for VLC.
 - **Keep:** **⬇ Download** saves a film, an episode, a season or a whole series into your recordings folder (`TK_RECORDINGS`), named the way Plex, Jellyfin and Emby expect: `Films/Title (Year)/Title (Year).mp4` and `Series/Show/Season 01/Show S01E01.mkv`. Downloads run one at a time, pause for live TV, and carry on where they stopped after a restart. The files stay yours once they're saved.
 - **Plex without downloading:** tick **Plex share** on the Settings page, press **Add to library** on the films and series you want, and follow [plex-share/README.md](plex-share/README.md). Plex then sees normal folders; each film streams from your source when it plays. Add your Plex address and token on the Settings page and Tunerkit tells Plex to rescan when you add or remove titles.
+- **In TiviMate and other Xtream apps:** an account's app password brings its films and series into the app's Movies and Series sections, for admins and for viewers you allow Films and Series. Each one you play uses one of the source's connections, like in the browser.
 - **Jellyfin and Emby without downloading:** set `TK_VOD_LIBRARY` to a folder they can read. Tunerkit writes a small `.strm` file for each title you add to the library. Add its `Films` folder as a Movies library and `Series` as a Shows library.
 
 Playing, downloading and the Plex share each use one of the source's connections, the same as a live channel. Downloads give way to anyone watching, and the Plex share never takes more than one connection, so live TV and recordings keep the rest.

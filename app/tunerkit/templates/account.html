@@ -12,7 +12,7 @@
 <tr><th>Username</th><td><code class="url">{{ user }}</code></td></tr>
 <tr><th>Password</th><td>{% if new_app %}<code class="url">{{ new_app }}</code>{% elif me and me.has_app %}Set (shown only when it's made){% else %}None yet{% endif %}</td></tr>
 </tbody></table>
-<p class="small mut">In the app, pick "Xtream Codes" (sometimes called "Xtream login") and enter these. You'll see {% if lineup %}the channels of {{ lineup }}{% elif is_admin %}the channels of your first server (pick a line-up for your account under Settings → Accounts){% else %}your line-up's channels{% endif %}, with their TV guide.</p>
+<p class="small mut">In the app, pick "Xtream Codes" (sometimes called "Xtream login") and enter these. You'll see {% if lineup %}the channels of {{ lineup }}{% elif is_admin %}the channels of your first server (pick a line-up for your account under Settings → Accounts){% else %}your line-up's channels{% endif %}, with their TV guide{% if vod_app %}, plus Films and Series{% endif %}.</p>
 <div class="row"><form method="post" action="/account/app-password" class="inline"><button class="primary">{{ 'Make a new app password' if me and me.has_app else 'Make an app password' }}</button></form>
 {% if me and me.has_app %}<form method="post" action="/account/app-password" class="inline" data-confirm="Remove the app password? Apps using it stop working."><input type="hidden" name="clear" value="1"><button>Remove it</button></form>{% endif %}</div>
 </div>

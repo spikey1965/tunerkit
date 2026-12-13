@@ -123,3 +123,99 @@ def m3u(chans, base, user, password, archive=None):
                    + (f' catchup="xc" catchup-days="{archive[ch["id"]]}"' if archive.get(ch["id"]) else "") + f',{ch["name"]}')
         out.append(f"{base}/live/{u}/{p}/{ch['id']}.ts")
     return "\n".join(out) + "\n"
+
+
+# ---------------------------------------------------------------- films and series (VOD)
+
+def _ext(container):
+    e = (container or "").lower()
+    return e if e.isalnum() and len(e) <= 5 else "mp4"
+
+
+def _rating(r):
+    try:
+        v = float(r)
+    except (TypeError, ValueError):
+        return "", 0
+    return f"{v:g}", round(v / 2, 1)
+
+
+def vod_categories(cats):
+    """cats: category names, in order."""
+    return [{"category_id": category_id(n), "category_name": n or "Other", "parent_id": 0} for n in cats]
+
+
+def vod_streams(rows, cat=None):
+    out = []
+    for i, t in enumerate(rows):
+        cid = category_id(t["category"])
+        if cat and cat != cid:
+            continue
+        rating, r5 = _rating(t["rating"])
+        out.append({"num": i + 1, "name": t["name"] + (f" ({t['year']})" if t["year"] else ""), "title": t["name"],
+                    "year": str(t["year"] or ""), "stream_type": "movie", "stream_id": t["id"], "stream_icon": t["poster"] or "",
+                    "rating": rating, "rating_5based": r5, "added": str(t["added"] or 0), "is_adult": 0,
+                    "category_id": cid, "category_ids": [int(cid)], "container_extension": _ext(t["container"]),
+                    "custom_sid": "", "direct_source": ""})
+    return out
+
+
+def _secs(d):
+    """Durations are stored as the provider sent them: seconds, minutes or HH:MM:SS."""
+    d = str(d or "").strip()
+    try:
+        if ":" in d:
+            s = 0
+            for part in d.split(":"):
+                s = s * 60 + int(float(part))
+            return s
+        v = int(float(d))
+        return v * 60 if v < 400 else v          # small numbers are minutes
+    except ValueError:
+        return 0
+
+
+def _hms(s):
+    return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}" if s else ""
+
+
+def vod_info(t):
+    rating, _ = _rating(t["rating"])
+    secs = _secs(t["duration"])
+    cid = category_id(t["category"])
+    return {"info": {"name": t["name"], "o_name": t["name"], "movie_image": t["poster"] or "", "cover_big": t["poster"] or "",
+                     "plot": t["plot"] or "", "description": t["plot"] or "", "genre": t["genre"] or "",
+                     "releasedate": str(t["year"] or ""), "year": str(t["year"] or ""), "rating": rating,
+                     "duration_secs": secs, "duration": _hms(secs), "tmdb_id": "", "backdrop_path": []},
+            "movie_data": {"stream_id": t["id"], "name": t["name"], "title": t["name"], "year": str(t["year"] or ""),
+                           "added": str(t["added"] or 0), "category_id": cid, "category_ids": [int(cid)],
+                           "container_extension": _ext(t["container"]), "custom_sid": "", "direct_source": ""}}
+
+
+def _series_item(t, i=0):
+    rating, r5 = _rating(t["rating"])
+    cid = category_id(t["category"])
+    return {"num": i + 1, "name": t["name"], "title": t["name"], "year": str(t["year"] or ""), "series_id": t["id"],
+            "cover": t["poster"] or "", "plot": t["plot"] or "", "cast": "", "director": "", "genre": t["genre"] or "",
+            "releaseDate": str(t["year"] or ""), "release_date": str(t["year"] or ""), "last_modified": str(t["added"] or 0),
+            "rating": rating, "rating_5based": r5, "backdrop_path": [], "youtube_trailer": "", "episode_run_time": "",
+            "category_id": cid, "category_ids": [int(cid)]}
+
+
+def series_list(rows, cat=None):
+    return [_series_item(t, i) for i, t in enumerate(rows) if not cat or category_id(t["category"]) == cat]
+
+
+def series_info(t, eps):
+    by_season = {}
+    for e in eps:
+        secs = _secs(e["duration"])
+        by_season.setdefault(str(e["season"] or 1), []).append({
+            "id": str(e["id"]), "episode_num": e["episode"] or len(by_season.get(str(e["season"] or 1), [])) + 1,
+            "title": e["name"] or f"{t['name']} S{e['season'] or 1:02d}E{e['episode'] or 0:02d}",
+            "container_extension": _ext(e["container"]), "season": e["season"] or 1, "added": str(t["added"] or 0),
+            "custom_sid": "", "direct_source": "",
+            "info": {"plot": e["plot"] or "", "duration_secs": secs, "duration": _hms(secs), "movie_image": t["poster"] or ""}})
+    seasons = [{"season_number": int(n), "name": f"Season {n}", "episode_count": len(v), "cover": t["poster"] or "",
+                "cover_big": t["poster"] or "", "air_date": "", "overview": "", "id": int(n)} for n, v in sorted(by_season.items(), key=lambda kv: int(kv[0]))]
+    return {"seasons": seasons, "info": _series_item(t), "episodes": by_season}

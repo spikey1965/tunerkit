@@ -14,7 +14,6 @@ from urllib.parse import quote, urlparse
 
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from starlette.background import BackgroundTask
 from starlette.concurrency import iterate_in_threadpool
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
                                StreamingResponse)
@@ -251,7 +250,8 @@ app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 OPEN = ("/o/", "/s/", "/hdhr/", "/static/", "/l/", "/v/", "/vfs/")
 OPEN_EXACT = ("/login", "/setup", "/health", "/sw.js", "/manifest.webmanifest", "/streaming/timeshift.php", "/player_api.php", "/get.php", "/xmltv.php", "/panel_api.php")
-XTREAM_STREAM = re.compile(r"^/(live/[^/]+/[^/]+|timeshift/[^/]+/[^/]+/\d+/[^/]+)/\d+(\.ts)?$")   # Xtream apps: app password in the path
+XTREAM_STREAM = re.compile(r"^/((live/[^/]+/[^/]+|timeshift/[^/]+/[^/]+/\d+/[^/]+)/\d+(\.ts)?"
+                           r"|(movie|series)/[^/]+/[^/]+/\d+\.[A-Za-z0-9]{1,5})$")   # Xtream apps: app password in the path
 
 
 # Viewer accounts: everything is refused except these (deny by default, so a new admin page is safe without changes).
@@ -733,7 +733,10 @@ def _account_page(request, new_app=None):
             r = c.execute("SELECT name FROM profiles WHERE id=?", (acct["profile_id"],)).fetchone()
             lineup = r["name"] if r else None
     me = auth.user(_user(request)) if acct else None
-    return page(request, "account.html", acct=acct, me=me, lineup=lineup, server=base_url(request), new_app=new_app)
+    with db.conn() as c:
+        vod_app = bool(acct) and _xt_vod_ok(c, acct)
+    return page(request, "account.html", acct=acct, me=me, lineup=lineup, server=base_url(request), new_app=new_app,
+                vod_app=vod_app)
 
 
 @app.get("/account", response_class=HTMLResponse)
@@ -1875,8 +1878,12 @@ async def _vod_proxy(request: Request, kind: str, item_id: int, viewer: str, idl
                 dog.cancel()
             await up.aclose()
             await cleanup()
-    return StreamingResponse(body(), status_code=up.status_code, headers=out, media_type=ctype,
-                             background=BackgroundTask(cleanup))
+    async def finish():                   # also when the player left mid-stream or before the body started
+        if dog:
+            dog.cancel()
+        await up.aclose()
+        await cleanup()
+    return _EndStream(body(), status_code=up.status_code, headers=out, media_type=ctype, on_end=finish)
 
 
 @app.api_route("/vod/stream/{kind}/{item_id}", methods=["GET", "HEAD"])
@@ -2704,14 +2711,73 @@ async def xt_player_api(request: Request):
                 limit = (int(q["limit"]) if q.get("limit", "").isdigit() else 4) if action == "get_short_epg" else None
                 return xtream_out.epg(c, ch, min(limit, 50) if limit else None,
                                       days=catchup.days_by_channel(c, {sid}).get(sid, 0))
-            if action in ("get_vod_categories", "get_vod_streams", "get_series_categories", "get_series"):
-                return []                                   # films and series over Xtream: not yet
-            if action in ("get_vod_info", "get_series_info"):
-                return {}
+            if action in _XT_VOD_ACTIONS:
+                return _xt_vod(c, acct, action, q)
             host, port, scheme = _host_port(request)
             active = sum(1 for s in manager.info() for v in s.get("viewers", []) if str(v).startswith(acct["username"] + " ·"))
             return xtream_out.info(acct, q.get("password", ""), host, port, scheme, p["tuner_count"] or 1, active)
     return JSONResponse(await asyncio.to_thread(work))
+
+
+_XT_VOD_ACTIONS = ("get_vod_categories", "get_vod_streams", "get_vod_info",
+                   "get_series_categories", "get_series", "get_series_info")
+
+
+def _xt_vod_ok(c, acct):
+    """Films and series go to admins and to viewers allowed them, while films and series are switched on."""
+    return vod.enabled(c) and (acct.get("role") == "admin" or bool(acct.get("vod")))
+
+
+def _xt_vod_rows(c, kind):
+    """Each title once (providers list some several times), from switched-on sources, by category then name."""
+    return c.execute("""SELECT t.* FROM vod_titles t JOIN sources s ON s.id=t.source_id
+                        WHERE t.kind=? AND s.enabled=1 AND t.id IN
+                          (SELECT min(id) FROM vod_titles WHERE kind=? GROUP BY lower(name), coalesce(year, 0))
+                        ORDER BY t.category COLLATE NOCASE, t.name COLLATE NOCASE""", (kind, kind)).fetchall()
+
+
+def _xt_vod(c, acct, action, q):
+    empty = {} if action.endswith("_info") else []
+    if not _xt_vod_ok(c, acct):
+        return empty
+    kind = "series" if "series" in action else "film"
+    cat = q.get("category_id") or None
+    if action in ("get_vod_categories", "get_series_categories"):
+        names = [r[0] for r in c.execute("""SELECT DISTINCT t.category FROM vod_titles t JOIN sources s ON s.id=t.source_id
+                                            WHERE t.kind=? AND s.enabled=1 ORDER BY t.category COLLATE NOCASE""", (kind,))]
+        return xtream_out.vod_categories(names)
+    if action == "get_vod_streams":
+        return xtream_out.vod_streams(_xt_vod_rows(c, "film"), cat)
+    if action == "get_series":
+        return xtream_out.series_list(_xt_vod_rows(c, "series"), cat)
+    key = "vod_id" if action == "get_vod_info" else "series_id"
+    tid = int(q[key]) if q.get(key, "").isdigit() else 0
+    t = c.execute("""SELECT t.* FROM vod_titles t JOIN sources s ON s.id=t.source_id
+                     WHERE t.id=? AND t.kind=? AND s.enabled=1""", (tid, kind)).fetchone()
+    if t is None:
+        return empty
+    if kind == "film":
+        if not t["details_at"]:
+            vod.film_details(tid)                       # plot, year and length from the provider, once
+            t = c.execute("SELECT * FROM vod_titles WHERE id=?", (tid,)).fetchone()
+        return xtream_out.vod_info(t)
+    return xtream_out.series_info(t, vod.episodes(tid))
+
+
+@app.get("/movie/{username}/{password}/{item}")
+@app.get("/series/{username}/{password}/{item}")
+async def xt_vod_stream(request: Request, username: str, password: str, item: str):
+    """A film (/movie/) or an episode (/series/) for an Xtream app, through the same proxy as the browser player."""
+    acct, p = await asyncio.to_thread(_xt_account, request, username, password)
+    if not acct:
+        return PlainTextResponse("Wrong username or app password", status_code=401)
+    with db.conn() as c:
+        ok = _xt_vod_ok(c, acct)
+    num = item.split(".", 1)[0]
+    if not ok or not num.isdigit():
+        raise HTTPException(404)
+    kind = "f" if request.url.path.startswith("/movie/") else "e"
+    return await _vod_proxy(request, kind, int(num), f"{acct['username']} · {auth.client_ip(request) or 'app'}")
 
 
 @app.get("/panel_api.php")

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2 (beta)
+- Films and series over the Xtream login. TiviMate, IPTV Smarters and similar apps now get Tunerkit's films and series too (get_vod_categories, get_vod_streams, get_vod_info, get_series_categories, get_series, get_series_info, and /movie/ and /series/ addresses), for admins and for viewers allowed Films and Series. Each title is listed once, from switched-on sources, and plays through the same proxy as the browser: it uses one of the source's connections and supports seeking. The Account page says when an account's app gets them.
+- Films and episodes give their connection back on every exit, also when a player asks for a file and leaves before it starts (the same fix as catch-up in 0.5.1).
+
 ## 0.5.1 (beta)
 - Catch-up. When your IPTV provider keeps an archive of a channel, past shows can be played again in the browser: they get a ↺ in the TV Guide, a show's page gets Watch again (or Watch from the start while it's still on), and Watch has Missed the start?. Skip back and forward 10 minutes at a time. Tunerkit records nothing itself: it asks the provider for the show, so it uses one of the source's connections while it plays. Read from Xtream logins (tv_archive) and from playlists with catchup tags (default, append, shift, flussonic and xc, with catchup-source and catchup-days). Sources shows how many streams have catch-up and for how many days. Tested against a test archive only: please report whether it works with your provider.
 - Catch-up over the Xtream login: channels with catch-up are offered to Xtream apps such as TiviMate (tv_archive, has_archive in the guide, /timeshift/ and timeshift.php addresses), for the account's own channels only. Plex, Jellyfin and Emby don't get catch-up: their tuner and playlist outputs have no way to ask for the past.
