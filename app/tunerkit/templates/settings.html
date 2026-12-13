@@ -54,6 +54,16 @@ When you create the Plex library, open its Advanced tab before the first scan an
 <form method="post" action="/settings/plex-forget" id="plex-forget-form" class="hidden-form"></form>
 {% for r in rows if r.changed %}<form method="post" action="/settings/reset" id="reset-{{ r.name }}" class="hidden-form"><input type="hidden" name="name" value="{{ r.name }}"></form>{% endfor %}
 
+<h2 id="alerts">Alerts</h2>
+<div class="card"><p class="small mut">Get a message on your phone when a recording fails, a source or guide stops refreshing, an IPTV account is about to run out, or the recordings disk is nearly full. Each alert is sent once, not every time Tunerkit retries.</p>
+<form method="post" action="/settings/alerts" class="row">
+<label>Send to<select name="kind">{% for k, lab in (('off','Off'),('gotify','Gotify'),('ntfy','ntfy'),('webhook','Webhook (JSON POST)')) %}<option value="{{ k }}" {{ 'selected' if alerts.kind == k }}>{{ lab }}</option>{% endfor %}</select></label>
+<label><span class="lbl">Address {{ tip('alert_url') }}</span><input name="url" size="40" value="{{ alerts.url }}" placeholder="https://gotify.example.com or https://ntfy.sh/your-topic" autocomplete="off"></label>
+<label><span class="lbl">Token {{ tip('alert_token') }}</span><input name="token" type="password" size="24" placeholder="{{ 'saved (leave empty to keep)' if alerts.token else 'none' }}" autocomplete="new-password"></label>
+<label><span><input type="checkbox" name="clear_token" value="1"> Remove token</span></label>
+<button class="primary">Save</button></form>
+{% if alerts.kind != 'off' and alerts.url %}<form method="post" action="/settings/alerts/test" class="inline" style="margin-top:10px"><button>Send a test alert</button></form>{% endif %}</div>
+
 <h2 id="account">Password</h2>
 <div class="card">{% if auth_on and user %}
 <form method="post" action="/settings/password" class="row">

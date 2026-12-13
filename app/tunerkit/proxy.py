@@ -7,7 +7,7 @@ import time
 
 import httpx
 
-from . import audio, config, db
+from . import audio, catalog, config, db
 from .redact import redact
 
 log = logging.getLogger("tunerkit.proxy")
@@ -29,7 +29,7 @@ def _candidates(channel_id):
     with db.conn() as c:
         return [dict(r) for r in c.execute(
             """SELECT s.id, s.name, s.url, s.headers, s.source_id, src.name AS source_name, src.max_streams,
-                      src.enabled AS source_enabled, src.username, src.password, ch.remux, ch.name AS channel_name
+                      src.enabled AS source_enabled, src.username, src.password, src.info AS source_info, src.last_refresh AS source_refreshed, ch.remux, ch.name AS channel_name
                       , s.audio_langs
                FROM channel_streams cs JOIN streams s ON s.id=cs.stream_id JOIN sources src ON src.id=s.source_id
                JOIN channels ch ON ch.id=cs.channel_id
@@ -111,6 +111,29 @@ def _mark(stream_id, ok):
             c.execute("UPDATE streams SET fails=fails+1, last_fail=? WHERE id=?", (int(time.time()), stream_id))
 
 
+WATCH_KEEP_DAYS = 90
+
+
+def viewer_kind(label):
+    """'UK · 192.168.1.20' -> 'UK', 'browser 192.168.1.30' -> 'browser', 'recording' -> 'recording'."""
+    label = label or ""
+    if "·" in label:
+        return label.split("·", 1)[0].strip()
+    return label.split(" ", 1)[0] if label.startswith("browser") else label
+
+
+def log_watch(channel_id, channel_name, source_name, viewers, start, stop, nbytes):
+    try:
+        with db.conn() as c:
+            c.execute("""INSERT INTO watch_log(channel_id, channel_name, source_name, viewers, start, stop, bytes)
+                         VALUES(?,?,?,?,?,?,?)""",
+                      (channel_id, channel_name, source_name, ", ".join(sorted({viewer_kind(v) for v in viewers})),
+                       int(start), int(stop), int(nbytes)))
+            c.execute("DELETE FROM watch_log WHERE start<?", (int(time.time()) - WATCH_KEEP_DAYS * 86400,))
+    except Exception:
+        log.exception("watch history")
+
+
 class Session:
     def __init__(self, channel_id, audio_aac=False, lang=""):
         self.channel_id = channel_id
@@ -120,6 +143,7 @@ class Session:
         self.stream_id = None
         self.channel_name = ""
         self.clients = {}            # queue -> viewer label
+        self.seen = set()            # every viewer label that joined (for the watch history)
         self.source_id = None
         self.source_name = ""
         self.stream_name = ""
@@ -186,6 +210,7 @@ class Manager:
                 s.linger = None
             q = asyncio.Queue(QUEUE_MAX)
             s.clients[q] = label
+            s.seen.add(label)
         try:
             await asyncio.wait_for(s.event.wait(), timeout=max(30, config.FIRST_BYTE_TIMEOUT * 4))
         except asyncio.TimeoutError:
@@ -316,6 +341,9 @@ class Manager:
                     if not st["source_enabled"]:
                         reasons.append(f"{st['source_name']}: source switched off")
                         continue
+                    if catalog.expired(st["source_info"], st["source_refreshed"]):
+                        reasons.append(f"{st['source_name']}: the account has expired")
+                        continue
                     if st["max_streams"] and self.in_use(st["source_id"], besides=s) >= st["max_streams"]:
                         from . import downloads          # a film download gives way to someone watching
                         if not (await downloads.give_way(st["source_id"])
@@ -356,6 +384,9 @@ class Manager:
             key = self._key(s.channel_id, s.audio_aac, s.lang)
             if self.sessions.get(key) is s:
                 del self.sessions[key]
+            if s.bytes:
+                asyncio.get_running_loop().run_in_executor(
+                    None, log_watch, s.channel_id, s.channel_name, s.source_name, sorted(s.seen), s.started, time.time(), s.bytes)
 
     async def _pump(self, s, st):
         """Stream one upstream into the session. Raises _Failed if nothing arrived; returns bytes sent otherwise."""

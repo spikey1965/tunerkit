@@ -95,6 +95,14 @@ def refresh_source(source_id):
                     vod_msg = "films and series failed: " + redact(str(e) or type(e).__name__)[:120]
         else:
             raise ValueError(f"unknown source kind {src['kind']}")
+        ok = group_filter(src["keep_groups"], src["skip_groups"])
+        skipped = 0
+        if ok is not None:
+            before = len(entries)
+            entries = [e for e in entries if ok(e.get("group"))]
+            skipped = before - len(entries)
+            if before and not entries:
+                raise ValueError(f"the group filter left none of the {before} channels: check Keep / Skip groups")
         if not entries and not vod_msg:
             raise ValueError("the source returned no channels")
         with db.conn() as c:
@@ -110,7 +118,8 @@ def refresh_source(source_id):
                       (int(time.time()), len(entries), json.dumps(extra) if extra else None, max_streams, source_id))
         with db.conn() as c:   # own transaction: the slow part (fuzzy matching) runs before its first write
             mapped = automap(c)
-        msg = (f"{len(entries)} streams ({added} new, {removed} gone), {mapped} channels matched to guide"
+        msg = (f"{len(entries)} streams ({added} new, {removed} gone)" + (f", {skipped} left out by the group filter" if skipped else "")
+               + f", {mapped} channels matched to guide"
                + (f", {vod_msg}" if vod_msg else "") + f", {time.time() - t0:.1f}s")
         log.info("source %s: %s", src["name"], msg)
         return msg
@@ -120,6 +129,76 @@ def refresh_source(source_id):
             c.execute("UPDATE sources SET last_error=?, last_refresh=? WHERE id=?", (msg, int(time.time()), source_id))
         log.warning("source %s failed: %s", src["name"], msg)
         raise RuntimeError(msg) from None
+
+
+def expiry(info):
+    """When an Xtream account runs out (epoch seconds), from the account details saved at the last refresh, or None."""
+    try:
+        v = (json.loads(info) if isinstance(info, str) else (info or {})).get("exp_date")
+        return int(v) if v and int(v) > 0 else None
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def expired(info, last_refresh=None, now=None):
+    """The account has run out: its expiry time has passed AND a refresh after that time still reported it.
+    (A renewal only shows up at the next refresh; until then the old date isn't trusted.)"""
+    at = expiry(info)
+    return bool(at and at <= (now or time.time()) and (last_refresh or 0) > at)
+
+
+def recheck_due(info, last_refresh, now=None):
+    """The saved expiry time has passed but nothing has looked since: refresh now to see if it was renewed."""
+    at = expiry(info)
+    return bool(at and at <= (now or time.time()) and (last_refresh or 0) <= at)
+
+
+# ---------------------------------------------------------------- import filter
+# Big playlists (tens of thousands of streams) can be cut down to the groups you want. Patterns are plain group names
+# with * wildcards, comma separated, case ignored ("UK*, Sports*"); no regular expressions.
+
+FILTER_MAX = 600
+
+
+def group_patterns(text):
+    import fnmatch
+    import re
+    pats = [p.strip() for p in (text or "")[:FILTER_MAX].split(",") if p.strip()]
+    return [re.compile(fnmatch.translate(p.lower())) for p in pats]
+
+
+def group_filter(keep, skip):
+    """A test for group titles, or None when nothing is filtered."""
+    k, s = group_patterns(keep), group_patterns(skip)
+    if not k and not s:
+        return None
+
+    def ok(group):
+        g = (group or "").lower()
+        if k and not any(p.match(g) for p in k):
+            return False
+        return not any(p.match(g) for p in s)
+    return ok
+
+
+def filter_losses(c, source_id, keep, skip):
+    """Switched-on channels that would lose every stream if this source used the new filter (only their streams
+    from this source go; streams from other sources stay)."""
+    ok = group_filter(keep, skip)
+    if ok is None:
+        return []
+    gone = {r["id"] for r in c.execute("SELECT id, group_title FROM streams WHERE source_id=?", (source_id,))
+            if not ok(r["group_title"])}
+    if not gone:
+        return []
+    out = []
+    for ch in c.execute("""SELECT DISTINCT ch.id, ch.name FROM channels ch JOIN channel_streams cs ON cs.channel_id=ch.id
+                           JOIN streams s ON s.id=cs.stream_id WHERE ch.enabled=1 AND s.source_id=?""", (source_id,)):
+        left = [r[0] for r in c.execute("SELECT stream_id FROM channel_streams WHERE channel_id=?", (ch["id"],))
+                if r[0] not in gone]
+        if not left:
+            out.append(ch["name"])
+    return out
 
 
 def store_streams(c, source_id, entries, use_numbers=False):
@@ -270,24 +349,35 @@ def refresh_epg(epg_id):
 
 
 def automap(c, fuzzy=True):
-    """Match channels that have no guide yet: tvg-id first, then exact name, then (switched-on channels only) a close name."""
+    """Match channels that have no guide yet: tvg-id first, then exact name, then (switched-on channels only) a close name.
+    Name matches prefer guide entries for the channel's own country (from its stream's name or group)."""
     by_id, by_key = {}, {}
     for r in c.execute("""SELECT e.source_id, e.xml_id, e.icon, e.match_key FROM epg_channels e
                           JOIN epg_sources s ON s.id=e.source_id WHERE s.enabled=1 ORDER BY e.source_id"""):
         by_id.setdefault(matching.id_key(r["xml_id"]), r)
         for k in r["match_key"].split("\n"):
             if k:
-                by_key.setdefault(k, r)
+                lst = by_key.setdefault(k, [])
+                if not lst or lst[-1] is not r:
+                    lst.append(r)
     if not by_id:
         return 0
     fz = matching.Fuzzy(by_key) if fuzzy else None
     hits = []
-    for ch in c.execute("SELECT id, tvg_id, match_key, enabled FROM channels WHERE epg_manual=0 AND epg_xml_id IS NULL"):
-        hit = by_id.get(matching.id_key(ch["tvg_id"])) if ch["tvg_id"] else None
-        hit = hit or by_key.get(ch["match_key"])
-        if hit is None and fuzzy and ch["enabled"]:
-            k = fz.match(ch["match_key"])
-            hit = by_key.get(k) if k else None
+    for ch in c.execute("""SELECT ch.id, ch.tvg_id, ch.match_key, ch.enabled, ch.group_title,
+                                  (SELECT s.name || char(10) || s.group_title FROM channel_streams cs JOIN streams s ON s.id=cs.stream_id
+                                   WHERE cs.channel_id=ch.id ORDER BY cs.priority LIMIT 1) AS first_stream
+                           FROM channels ch WHERE ch.epg_manual=0 AND ch.epg_xml_id IS NULL"""):
+        sname, _, sgroup = (ch["first_stream"] or "").partition("\n")
+        tvg_cc = matching.xml_country(ch["tvg_id"])
+        cc = matching.country(sname, sgroup, ch["group_title"]) or tvg_cc
+        # a merged channel can carry another country's tvg-id ('Sky.Atlantic.HD.de' on a UK channel): don't follow it
+        hit = by_id.get(matching.id_key(ch["tvg_id"])) if ch["tvg_id"] and not (tvg_cc and cc != tvg_cc) else None
+        if hit is None:
+            hit = matching.pick_for_country(by_key.get(ch["match_key"]), cc)
+            if hit is None and fuzzy and ch["enabled"]:
+                k = fz.match(ch["match_key"])
+                hit = matching.pick_for_country(by_key.get(k), cc, exact=False) if k else None
         if hit is not None:
             hits.append((hit["source_id"], hit["xml_id"], hit["icon"], ch["id"]))
     c.executemany("UPDATE channels SET epg_source_id=?, epg_xml_id=?, logo=CASE WHEN logo='' THEN ? ELSE logo END WHERE id=?", hits)
@@ -300,9 +390,10 @@ def due_jobs():
     out = []
     with db.conn() as c:
         for kind, table, extra in (("source", "sources", "AND kind!='manual'"), ("epg", "epg_sources", "")):
-            for r in c.execute(f"SELECT id, last_refresh, refresh_hours, last_error FROM {table} WHERE enabled=1 AND refresh_hours>0 {extra}"):
+            info = ", info" if kind == "source" else ", NULL AS info"
+            for r in c.execute(f"SELECT id, last_refresh, refresh_hours, last_error{info} FROM {table} WHERE enabled=1 AND refresh_hours>0 {extra}"):
                 # a failed refresh is retried after an hour rather than waiting a whole interval
                 every = min(3600, r["refresh_hours"] * 3600) if r["last_error"] else r["refresh_hours"] * 3600
-                if not r["last_refresh"] or now - r["last_refresh"] >= every:
+                if not r["last_refresh"] or now - r["last_refresh"] >= every or recheck_due(r["info"], r["last_refresh"], now):
                     out.append((kind, r["id"]))
     return out

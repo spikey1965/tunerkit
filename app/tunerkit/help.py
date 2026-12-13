@@ -39,12 +39,21 @@ TIPS = {
     "in_guide": "Adds a tab for this server's channels to Tunerkit's TV Guide.",
     "all_groups": "On: this server gets every switched-on channel. Off: only the groups you tick, so the kids' Jellyfin can have just the kids' channels.",
     "new_addresses": "If an address leaks, this makes new ones and the old ones stop working. You'll need to put the new ones into your media server.",
+    "keep_groups": "Only channels in these groups are loaded from this source. Comma separated, * matches anything, capitals don't matter: 'UK*, Sports*'. Empty = every group. Films and series aren't affected.",
+    "skip_groups": "Channels in these groups are left out: '*XXX*, *PPV*, Radio'. If a change would take every stream away from a switched-on channel, Tunerkit asks first (tick Save anyway).",
+    "stats_hours": "Hours each channel was streamed from your provider. Several people watching the same channel at once count once; recordings count too.",
+    "stats_failing": "Streams that failed to start in this period. A stream that keeps failing slows the channel down while Tunerkit tries the next one: move it down or remove it on the channel's page.",
+    "rec_clash": "More recordings overlap than this provider's connection limit (padding before and after included). One of them won't get a stream: cancel one, or record it from another source. Live viewers and Plex's own recordings also use connections and aren't counted here.",
+    "alert_url": "Gotify: your server's address (https://gotify.example.com). ntfy: the topic's full address (https://ntfy.sh/my-tunerkit). Webhook: any address that takes a JSON POST with title and message (Home Assistant, Discord bridge…).",
+    "alert_token": "Gotify: an application token (Apps → Create application). ntfy and webhooks: an access token if yours needs one, sent as 'Bearer'. Stored in Tunerkit's database, never shown again.",
+    "device_id": "Tuners have an ID with a check digit. IDs made before Tunerkit 0.4.4 may fail it, and apps that search the network (TK_DISCOVERY) can skip them. Adding the tuner by its address works either way.",
     "api_key": "Made in Jellyfin (Dashboard → API Keys) or Emby (Settings → Advanced → API Keys). Tunerkit uses it once and doesn't keep it.",
     "tk_base": "The address Jellyfin or Emby uses to reach Tunerkit. Change it only if they reach it another way, such as a Docker network name.",
 }
 
 # most specific first
 INTROS = [
+    ("/stats", "What's been watched, how much data it used, and which streams keep failing."),
     ("/channels/reorder", "Drag channels into the order you want, then save. Use the arrows on a phone."),
     ("/channels/lineups", "Give your channels the numbers from a real TV line-up, such as Sky Q, Freeview or your US cable company."),
     ("/channels/", "Everything about one channel: its name and number, its streams in the order they're tried, and its guide."),

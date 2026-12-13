@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.4 (beta)
+- Stats page: hours and data for each channel, who watched (each server, the browser, recordings), data per day, and the streams that keep failing. Today, 7, 30 or 90 days; history is kept for 90 days.
+- Alerts to Gotify, ntfy or any webhook (Settings → Alerts, with a test button). You hear about a failed recording, a source or guide that stopped refreshing, an IPTV account that is about to run out or has run out, and a recordings disk under 10 GB free. Each alert is sent once, not on every retry.
+- Recording clashes: when more recordings overlap than your provider's connection limit allows (padding included), booking warns you, the Recordings page marks them, and a tip appears. Recordings of the same channel share a connection, so they don't count twice.
+- Group filter on each source: "Keep only groups" and "Skip groups" (comma separated, with * wildcards, such as `UK*, Sports*` or `*XXX*`). If a change would take every stream away from a channel you've switched on, Tunerkit asks before saving.
+- Guide matching prefers the channel's own country. A stream named "UK: Channel 4", or in a "United Kingdom" group, now gets the UK guide rather than another country's Channel 4. On a copy of a real UK line-up, 273 of 323 hand-checked channels matched the right guide, up from 236.
+- Guides are served from a cached file, rebuilt in the background after a refresh or any change to channels, numbers, logos or servers. Plex and Jellyfin no longer wait while a big guide is built.
+- Xtream accounts: Sources shows when the account runs out, and a tip appears 3 days before. Right after that time Tunerkit refreshes the account to catch a renewal; if it really has expired, its channels say so instead of trying every stream.
+- Viewers are shown by server name ("Living room · 192.168.1.20") rather than just an address.
+- New Plex tuners get a device ID with a valid HDHomeRun check digit. Older ones can get a new ID from the server's page (Plex then sees a new tuner).
+- Quieter logs: films the Plex share cuts off on purpose no longer print an error each time.
+
 ## 0.4.3 (beta)
 - Fixed: in dark mode the tips, page intros and ⓘ help bubbles were hard or impossible to read (light text on pale backgrounds). They now follow the page's light and dark colours.
 

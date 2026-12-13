@@ -246,7 +246,33 @@ CREATE TABLE IF NOT EXISTS vod_downloads(       -- films ('f') and episodes ('e'
 CREATE TABLE IF NOT EXISTS users(username TEXT PRIMARY KEY, salt TEXT NOT NULL, hash TEXT NOT NULL, iterations INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, username TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS login_fail(ip TEXT PRIMARY KEY, count INTEGER NOT NULL, until INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS watch_log(          -- one row per finished channel stream, for the Stats page (kept 90 days)
+  id INTEGER PRIMARY KEY,
+  channel_id INTEGER,
+  channel_name TEXT NOT NULL DEFAULT '',
+  source_name TEXT NOT NULL DEFAULT '',
+  viewers TEXT NOT NULL DEFAULT '',       -- who watched (server names, browser, recording), comma separated
+  start INTEGER NOT NULL,
+  stop INTEGER NOT NULL,
+  bytes INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS watch_log_start ON watch_log(start);
+CREATE TABLE IF NOT EXISTS out_gen(id INTEGER PRIMARY KEY CHECK(id=1), n INTEGER NOT NULL);  -- bumped by triggers below
+INSERT OR IGNORE INTO out_gen(id, n) VALUES(1, 0);
 """
+
+# Anything that can change what a media server reads (channels, numbers, names, logos, groups, guide matches, profiles,
+# refreshed guides/sources, address settings) bumps out_gen, so cached guide files know they are out of date.
+OUT_TABLES = ("channels", "channel_streams", "profiles", "profile_groups", "profile_hidden", "epg_sources", "sources")
+OUT_TRIGGERS = "".join(
+    f"CREATE TRIGGER IF NOT EXISTS og_{t}_{op[0].lower()} AFTER {op} ON {t} BEGIN UPDATE out_gen SET n=n+1 WHERE id=1; END;\n"
+    for t in OUT_TABLES for op in ("INSERT", "UPDATE", "DELETE")) + "".join(
+    f"CREATE TRIGGER IF NOT EXISTS og_settings_{op[0].lower()} AFTER {op} ON settings WHEN {row}.key LIKE 'cfg.%' "
+    f"BEGIN UPDATE out_gen SET n=n+1 WHERE id=1; END;\n" for op, row in (("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")))
+
+
+def out_gen(c):
+    return c.execute("SELECT n FROM out_gen WHERE id=1").fetchone()[0]
 
 
 def _connect():
@@ -276,6 +302,7 @@ def init():
     try:
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript(SCHEMA)
+        c.executescript(OUT_TRIGGERS)
         # columns added after 0.1.0
         cols = {r[1] for r in c.execute("PRAGMA table_info(profiles)")}
         if "audio_aac" not in cols:
@@ -297,6 +324,11 @@ def init():
             c.commit()
         if "audio_langs" not in {r[1] for r in c.execute("PRAGMA table_info(streams)")}:
             c.execute("ALTER TABLE streams ADD COLUMN audio_langs TEXT NOT NULL DEFAULT ''")   # learnt from ffmpeg
+            c.commit()
+        scols = {r[1] for r in c.execute("PRAGMA table_info(sources)")}
+        if "keep_groups" not in scols:                   # import filter (0.4.16)
+            c.execute("ALTER TABLE sources ADD COLUMN keep_groups TEXT NOT NULL DEFAULT ''")
+            c.execute("ALTER TABLE sources ADD COLUMN skip_groups TEXT NOT NULL DEFAULT ''")
             c.commit()
         for table in ("vod_titles", "vod_episodes"):     # file sizes, for the Plex share (0.4.4)
             if "size" not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:

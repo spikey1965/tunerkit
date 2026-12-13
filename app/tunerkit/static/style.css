@@ -251,3 +251,9 @@ main button.ghost:hover, main .btn.ghost:hover { color: var(--fg); background: v
 .tips-h { margin-top:4px; }
 @media (max-width:640px) { .intro { flex-direction:column; align-items:flex-start; } }
 .more-tips { margin:0 0 14px; } .more-tips summary { cursor:pointer; color:var(--acc); margin-bottom:8px; }
+
+/* stats (0.4.16) */
+table.bars td{border-bottom:none;padding:5px 10px}
+.bar{height:12px;min-width:2px;border-radius:3px;background:var(--acc)}
+.cols2{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
+@media (max-width:800px){.cols2{grid-template-columns:1fr}}

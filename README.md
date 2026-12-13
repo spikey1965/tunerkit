@@ -31,6 +31,10 @@ Tunerkit sits between your TV sources and everything that plays them. Add an HDH
 - Films and series, if your source has them (Xtream Codes logins, and playlists that list .mp4/.mkv files or /movie/ and /series/ addresses): poster pages with search and categories, a browser player that moves on to the next episode, and downloads into your recordings folder.
 - Films and series in Plex without downloading: the "Plex share" offers the ones you pick as ordinary folders, through a small rclone container ([plex-share](plex-share/README.md)). Jellyfin and Emby can use .strm files instead.
 - A dashboard showing what's playing, failing streams and when each source last refreshed.
+- A Stats page: most-watched channels, who watched, data per day, and streams that keep failing.
+- Alerts to your phone through Gotify, ntfy or a webhook: failed recordings, sources that stopped refreshing, an IPTV account about to run out, a full recordings disk.
+- A warning when booked recordings need more connections at once than your provider allows.
+- Keep or skip channel groups when loading a big playlist (`UK*, Sports*`).
 
 It isn't a source of channels. You bring your own: an HDHomeRun or other network tuner, or playlists you're allowed to use. It doesn't remove DRM.
 
@@ -118,6 +122,10 @@ Playing, downloading and the Plex share each use one of the source's connections
 **A film won't play in the browser.** It's probably HEVC or an .mkv/.avi file, which most browsers can't play. Use **Copy link** and open it in VLC, add it to the Plex share, or download it.
 
 **Plex reads my whole film library through the share.** Some Plex options read every file from start to end. Switch them off in the share library's Advanced tab before its first scan: video preview thumbnails, chapter thumbnails, intro, credits and ad detection, and loudness analysis. Plex's "Perform extensive media analysis during maintenance" (Settings → Scheduled Tasks) does the same every night for all libraries.
+
+**My playlist has 40,000 channels.** On Sources, open the source's Edit and fill in "Keep only groups" (for example `UK*, Sports*`) or "Skip groups". Only matching channels are loaded at the next refresh.
+
+**How do alerts work?** Settings → Alerts. For Gotify, make an application in Gotify and paste its token; for ntfy, use your topic's full address. Press **Send a test alert** to check. Each problem is reported once, not on every retry.
 
 **Can I put it on the internet?** Don't open the port directly. Use a VPN, or a reverse proxy with its own login in front.
 

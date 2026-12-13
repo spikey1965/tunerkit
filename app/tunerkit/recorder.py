@@ -54,6 +54,13 @@ async def loop():
         await asyncio.sleep(10)
 
 
+def _alert_failed(rec, why):
+    from . import notify
+    when = time.strftime("%a %d %b %H:%M", time.localtime(rec["start"]))
+    notify.send(f"rec-{rec['id']}", "recording", f"Recording failed: {rec['title']}",
+                f"{rec['title']} on {rec['channel_name']} ({when}) wasn't recorded: {why}")
+
+
 async def stop_all():
     for t in list(running.values()):
         t.cancel()
@@ -105,12 +112,15 @@ async def record(rec):
         await asyncio.to_thread(_db, _set, rid, status=status, bytes=written,
                                 error="" if written else (err or "no data received"))
         log.info("recording %s finished: %s, %.1f MB", rec["title"], status, written / 1e6)
+        if status == "failed":
+            await asyncio.to_thread(_alert_failed, rec, err or "no data received")
     except asyncio.CancelledError:
         await asyncio.to_thread(_db, _set, rid, bytes=written)   # stays 'recording': resumed after a restart
         raise
     except Exception as e:
         log.exception("recording %s", rid)
         await asyncio.to_thread(_db, _set, rid, status="failed", bytes=written, error=redact(str(e))[:300])
+        await asyncio.to_thread(_alert_failed, rec, redact(str(e))[:200])
     finally:
         running.pop(rid, None)
 

@@ -15,17 +15,37 @@ from urllib.parse import quote, urlparse
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from starlette.background import BackgroundTask
+from starlette.concurrency import iterate_in_threadpool
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
                                StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import audio, auth, catalog, config, db, downloads, guides, help as helptext, lineups, mediaservers, suggestions, outputs, recorder, tvguide, vod
+from . import audio, auth, catalog, discovery, config, db, downloads, guides, help as helptext, lineups, mediaservers, notify, suggestions, outputs, recorder, tvguide, vod
 from .parsers import xtream
 from .proxy import NoStream, manager
 from .redact import redact
 
 log = logging.getLogger("tunerkit")
+
+
+class _CutReads(logging.Filter):
+    """A film read Tunerkit cuts on purpose (the Plex share handing its connection to a newer read, or a reader that
+    went quiet) ends before the Content-Length it promised. The server then logs a full traceback for each one,
+    hundreds a day. They're expected, so they're counted and the scheduler logs one line an hour instead."""
+    count = 0
+
+    def filter(self, record):
+        e = record.exc_info[1] if record.exc_info else None
+        while e is not None:
+            if type(e).__name__ == "LocalProtocolError" and "Too little data for declared Content-Length" in str(e):
+                _CutReads.count += 1
+                return False
+            e = e.__cause__ or e.__context__
+        return True
+
+
+logging.getLogger("uvicorn.error").addFilter(_CutReads())
 HERE = Path(__file__).parent
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals["version"] = config.VERSION
@@ -51,6 +71,8 @@ def _clock(ts):
 
 
 templates.env.filters["ago"] = _ago
+templates.env.globals["expiry"] = lambda info: catalog.expiry(info)
+templates.env.globals["clock_now"] = lambda: int(time.time())
 templates.env.filters["clock"] = _clock
 templates.env.filters["day"] = lambda ts: time.strftime("%a %d %b", time.localtime(ts)) if ts else ""
 
@@ -84,12 +106,18 @@ async def worker():
                   "vodlib": lambda _: vod.sync_library()}[kind]
             msg = await asyncio.to_thread(fn, item_id)
             job_log.appendleft((time.time(), kind, item_id, True, msg))
+            if kind in ("source", "epg"):
+                await asyncio.to_thread(notify.forget, f"{kind}-{item_id}")    # works again: the next failure alerts
             if kind == "source" and vod.library_on():
                 enqueue("vodlib", 0)          # films or episodes may have come or gone
             if kind == "vodlib":
                 await _plex_after_change()
+            if kind in ("source", "epg", "automap"):
+                asyncio.create_task(warm_guides())    # servers then get the new guide straight away
         except Exception as e:
             job_log.appendleft((time.time(), kind, item_id, False, redact(str(e))[:300]))
+            if kind in ("source", "epg"):
+                await asyncio.to_thread(_alert_refresh_failed, kind, item_id, redact(str(e))[:300])
         finally:
             running.pop("job", None)
 
@@ -129,12 +157,29 @@ def _automap():
         return catalog.automap(c, fuzzy=True)
 
 
+def _alert_refresh_failed(kind, item_id, err):
+    table, what = ("sources", "source") if kind == "source" else ("epg_sources", "guide")
+    with db.conn() as c:
+        r = c.execute(f"SELECT name FROM {table} WHERE id=?", (item_id,)).fetchone()
+    if r:
+        notify.send(f"{kind}-{item_id}", kind, f"{r['name']} isn't refreshing",
+                    f"The {what} \"{r['name']}\" failed to refresh: {err}. Tunerkit retries every hour.")
+
+
+_cut_logged = [0.0]
+
+
 async def scheduler():
     await asyncio.sleep(5)
     while True:
         try:
             for kind, item_id in await asyncio.to_thread(catalog.due_jobs):
                 enqueue(kind, item_id)
+            await warm_guides()
+            await asyncio.to_thread(notify.check_periodic)
+            if _CutReads.count and time.time() - _cut_logged[0] > 3600:
+                log.info("%d film reads were cut short on purpose (Plex share or idle player) in the last hour", _CutReads.count)
+                _CutReads.count, _cut_logged[0] = 0, time.time()
             made = await asyncio.to_thread(db.backup)   # once a day
             if made:
                 log.info("database backed up to %s", made)
@@ -150,7 +195,10 @@ async def lifespan(app):
     await manager.start()
     tasks = [asyncio.create_task(worker()), asyncio.create_task(scheduler()), asyncio.create_task(recorder.loop()),
              asyncio.create_task(downloads.loop())]
+    disc = await discovery.start()
     yield
+    if disc:
+        disc.close()
     for t in tasks:
         t.cancel()
     await recorder.stop_all()
@@ -411,7 +459,7 @@ def start_server(kind: str = Form(...), name: str = Form(""), plex_url: str = Fo
     with db.conn() as c:
         pid = c.execute("INSERT INTO profiles(name, kind, token, device_id, audio_aac) VALUES(?,?,?,?,?)",
                         (name.strip() or dict(SERVER_KINDS)[kind].split(" (")[0], kind, secrets.token_urlsafe(18),
-                         secrets.token_hex(4).upper(), 1 if kind == "plex" else 0)).lastrowid
+                         discovery.make_device_id(secrets.token_bytes(4)), 1 if kind == "plex" else 0)).lastrowid
     if plex_url.strip():
         u = plex_url.strip().rstrip("/")
         db.set_setting("plex_url", u if u.lower().startswith(("http://", "https://")) else "http://" + u)
@@ -484,6 +532,7 @@ def settings_page(request: Request, err: str = "", bad: str = ""):
              ("Recordings folder", str(config.RECORDINGS) if config.RECORDINGS else "Off (set TK_RECORDINGS to switch recording on)"),
              ("Films and series library", str(config.VOD_LIBRARY) if config.VOD_LIBRARY
               else "Off (set TK_VOD_LIBRARY to a folder Jellyfin or Emby can read)"),
+             *([("Network discovery (experimental)", "On (UDP 65001)")] if config.DISCOVERY else []),
              ("ffmpeg", config.FFMPEG),
              ("Version", config.VERSION)]
     sections = []
@@ -496,7 +545,32 @@ def settings_page(request: Request, err: str = "", bad: str = ""):
                 plex_url=vod.plex_settings()[0], plex_token_set=bool(vod.plex_settings()[1]), plex_path=vod.plex_settings()[2],
                 plex_last=_plex_state["last"],
                 share_url=f"{base_url(request)}/vfs/{vod.token()}/" if vod.share_on() else "", backups=backups, fixed=fixed, bad=bad,
-                username=getattr(request.state, "user", None))
+                username=getattr(request.state, "user", None), alerts=notify.settings())
+
+
+@app.post("/settings/alerts")
+def settings_alerts(kind: str = Form("off"), url: str = Form(""), token: str = Form(""), clear_token: str = Form("")):
+    kind = kind if kind in notify.KINDS else "off"
+    url = url.strip()[:500]
+    if kind != "off" and not url.lower().startswith(("http://", "https://")):
+        return back("/settings#alerts", "Not saved: the address must start with http:// or https://.")
+    db.set_setting("notify_kind", kind)
+    db.set_setting("notify_url", url)
+    if clear_token:
+        db.set_setting("notify_token", "")
+    elif token.strip():
+        db.set_setting("notify_token", token.strip()[:300])
+    return back("/settings#alerts", "Alerts switched off." if kind == "off" else "Saved. Press Send a test alert to check it.")
+
+
+@app.post("/settings/alerts/test")
+def settings_alerts_test():
+    try:
+        notify.deliver("Tunerkit test", "Alerts from Tunerkit work.", priority=3)
+    except Exception as e:
+        msg = str(e)[:200] if isinstance(e, (ValueError, RuntimeError)) else f"couldn't reach it ({type(e).__name__})"
+        return back("/settings#alerts", "Test alert not sent: " + msg)
+    return back("/settings#alerts", "Test alert sent. Check your phone.")
 
 
 @app.post("/settings")
@@ -738,16 +812,30 @@ def source_add(name: str = Form(...), kind: str = Form(...), url: str = Form("")
 
 @app.post("/sources/{sid}/edit")
 def source_edit(sid: int, name: str = Form(...), url: str = Form(""), username: str = Form(""), password: str = Form(""),
-                max_streams: str = Form("0"), refresh_hours: str = Form("24"), enabled: str = Form("")):
+                max_streams: str = Form("0"), refresh_hours: str = Form("24"), enabled: str = Form(""),
+                keep_groups: str = Form(""), skip_groups: str = Form(""), drop_ok: str = Form("")):
+    keep = ", ".join(p.strip() for p in keep_groups[:catalog.FILTER_MAX].split(",") if p.strip())
+    skip = ", ".join(p.strip() for p in skip_groups[:catalog.FILTER_MAX].split(",") if p.strip())
     with db.conn() as c:
         src = c.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
         if not src:
             raise HTTPException(404)
-        c.execute("""UPDATE sources SET name=?, url=?, username=?, password=?, max_streams=?, refresh_hours=?, enabled=?
-                     WHERE id=?""",
+        changed = (keep, skip) != (src["keep_groups"], src["skip_groups"])
+        if changed and not drop_ok:
+            lose = catalog.filter_losses(c, sid, keep, skip)
+            if lose:
+                names = ", ".join(lose[:5]) + (f" and {len(lose) - 5} more" if len(lose) > 5 else "")
+                return back("/sources", f"Not saved: with that group filter {len(lose)} switched-on channel"
+                            f"{'s' if len(lose) > 1 else ''} would lose all their streams ({names}). Tick "
+                            f"\"Save anyway\" next to the filter if that's what you want.")
+        c.execute("""UPDATE sources SET name=?, url=?, username=?, password=?, max_streams=?, refresh_hours=?, enabled=?,
+                     keep_groups=?, skip_groups=? WHERE id=?""",
                   (name.strip() or src["name"], url.strip() or src["url"], username.strip() or src["username"],
                    password or src["password"], _int(max_streams), _int(refresh_hours, 24, 0, 720),
-                   1 if enabled else 0, sid))
+                   1 if enabled else 0, keep, skip, sid))
+    if changed and src["kind"] != "manual":
+        enqueue("source", sid)
+        return back("/sources", "Saved. The source is refreshing with the new group filter.")
     return back("/sources", "Saved.")
 
 
@@ -1811,7 +1899,7 @@ def profile_add(name: str = Form(...), kind: str = Form("generic")):
     with db.conn() as c:
         pid = c.execute("INSERT INTO profiles(name, kind, token, device_id, audio_aac) VALUES(?,?,?,?,?)",
                         (name.strip() or kind.title(), kind, secrets.token_urlsafe(18),
-                         secrets.token_hex(4).upper(), 1 if kind == "plex" else 0)).lastrowid
+                         discovery.make_device_id(secrets.token_bytes(4)), 1 if kind == "plex" else 0)).lastrowid
     return back(f"/profiles/{pid}", "Profile created.")
 
 
@@ -1832,7 +1920,12 @@ def profile_page(request: Request, pid: int):
                               GROUP BY group_title ORDER BY group_title COLLATE NOCASE""").fetchall()
         hidden = c.execute("""SELECT ch.id, ch.name FROM profile_hidden h JOIN channels ch ON ch.id=h.channel_id
                               WHERE h.profile_id=? ORDER BY ch.name""", (pid,)).fetchall()
+    try:
+        device_ok = discovery.valid_device_id(int(p["device_id"], 16))
+    except (TypeError, ValueError):
+        device_ok = False
     return page(request, "profile.html", p=p, chans=chans, groups=groups, chosen=chosen, hidden=hidden,
+                device_ok=device_ok, discovery_on=config.DISCOVERY,
                 base=base_url(request), languages=audio.LANGUAGES)
 
 
@@ -1878,6 +1971,15 @@ def profile_token(pid: int):
         return back(f"/profiles/{pid}#connect", "New address made. The old one stops working: press Set it up below "
                     f"to change it in {p['kind'].capitalize()}, or change it there yourself.")
     return back(f"/profiles/{pid}", "New address made. The old one stops working: update it in your media server.")
+
+
+@app.post("/profiles/{pid}/device-id")
+def profile_device_id(pid: int):
+    with db.conn() as c:
+        _profile(c, pid)
+        c.execute("UPDATE profiles SET device_id=? WHERE id=?", (discovery.make_device_id(secrets.token_bytes(4)), pid))
+    return back(f"/profiles/{pid}", "New device ID made. Plex and Jellyfin will see this as a new tuner: add it again there "
+                "and remove the old one.")
 
 
 @app.post("/profiles/{pid}/connect")
@@ -1998,7 +2100,49 @@ def recording_add(channel_id: int = Form(...), start: int = Form(...), series: s
             msg = f"Recording every '{p['title']}' on {ch['name']}: {n + (1 if booked else 0)} booked so far."
         else:
             msg = "Booked." if tvguide.schedule(c, ch, p) else "That one is already booked."
+        clash = tvguide.clashes(c)
+        mine = [v for rid, v in clash.items()
+                if c.execute("SELECT 1 FROM recordings WHERE id=? AND channel_id=? AND (start=? OR rule_id IS NOT NULL)",
+                             (rid, channel_id, start)).fetchone()]
+        if mine:
+            src, limit, need = mine[0]
+            msg += (f" Warning: at that time {need} recordings need {src}, which allows {limit} at once."
+                    f" One will fail unless you cancel one (see Recordings).")
     return back(_back_to(back_to), msg)
+
+
+@app.get("/stats", response_class=HTMLResponse)
+def stats_page(request: Request, days: int = 7):
+    from .proxy import WATCH_KEEP_DAYS
+    days = days if days in (1, 7, 30, 90) else 7
+    now = int(time.time())
+    since = now - days * 86400 if days > 1 else int(time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1)))
+    with db.conn() as c:
+        q = "FROM watch_log WHERE stop>?"
+        t = c.execute(f"SELECT COALESCE(SUM(stop - max(start, ?)), 0) AS secs, COALESCE(SUM(bytes), 0) AS b, "
+                      f"COUNT(DISTINCT channel_name) AS n {q}", (since, since)).fetchone()
+        tot = {"hours": t["secs"] / 3600, "gb": t["b"] / 1e9, "channels": t["n"]}
+        top = [dict(r) for r in c.execute(
+            f"""SELECT channel_name, SUM(stop - max(start, ?)) / 3600.0 AS hours, SUM(bytes) / 1e9 AS gb {q}
+                GROUP BY channel_name ORDER BY hours DESC LIMIT 15""", (since, since))]
+        who = collections.Counter()
+        for r in c.execute(f"SELECT viewers, stop - max(start, ?) AS secs {q}", (since, since)):
+            for v in filter(None, (x.strip() for x in r["viewers"].split(","))):
+                who[v] += r["secs"] / 3600
+        per_day = [dict(r) for r in c.execute(
+            f"""SELECT date(start, 'unixepoch', 'localtime') AS day, SUM(bytes) / 1e9 AS gb {q}
+                GROUP BY day ORDER BY day DESC LIMIT 31""", (since,))]
+        failing = [dict(r) for r in c.execute(
+            """SELECT ch.id AS channel_id, ch.name AS channel, s.name AS stream, src.name AS source, s.fails, s.last_fail, s.last_ok
+               FROM streams s JOIN channel_streams cs ON cs.stream_id=s.id JOIN channels ch ON ch.id=cs.channel_id
+               JOIN sources src ON src.id=s.source_id
+               WHERE ch.enabled=1 AND s.fails>0 AND s.last_fail>=? ORDER BY s.fails DESC, s.last_fail DESC LIMIT 25""", (since,))]
+        rc = dict(c.execute("""SELECT SUM(status='done') AS done, SUM(status='failed') AS failed FROM recordings
+                               WHERE stop>=? AND stop<=?""", (since, now)).fetchone())
+    return page(request, "stats.html", days=days, tot=tot, top=top, who=who.most_common(10), per_day=per_day,
+                max_day=max([d["gb"] or 0 for d in per_day] + [1e-9]), failing=failing,
+                max_top=max([r["hours"] or 0 for r in top] + [1e-9]), max_who=max(list(who.values()) + [1e-9]),
+                recs={"done": rc["done"] or 0, "failed": rc["failed"] or 0}, keep=WATCH_KEEP_DAYS)
 
 
 @app.get("/recordings", response_class=HTMLResponse)
@@ -2010,8 +2154,9 @@ def recordings_page(request: Request):
         rules = c.execute("""SELECT r.*, ch.name AS channel_name FROM record_rules r JOIN channels ch ON ch.id=r.channel_id
                              ORDER BY r.title""").fetchall()
         dls = _download_rows(c)
+        clash = tvguide.clashes(c)
     return page(request, "recordings.html", recs=recs, rules=rules, now=int(time.time()), rec_on=recorder.enabled(),
-                folder=str(config.RECORDINGS or ""), dls=dls)
+                folder=str(config.RECORDINGS or ""), dls=dls, clash=clash)
 
 
 def _download_rows(c, where="1=1", args=()):
@@ -2125,16 +2270,82 @@ def out_m3u(request: Request, token: str):
     return Response(outputs.m3u(p, chans, base_url(request)), media_type="audio/x-mpegurl")
 
 
+EPG_WAIT = 20             # seconds a guide request waits for a fresh cached file before taking the old one
+_epg_builds = {}          # profile id -> task building its cached guide
+
+
+def _epg_build(pid, base):
+    """Start (or join) a background build of a profile's cached guide."""
+    t = _epg_builds.get(pid)
+    if t is None or t.done():
+        async def run():
+            try:
+                secs = await asyncio.to_thread(outputs.build_cache, pid, base)
+                log.info("guide file for profile %s built in %.1fs", pid, secs)
+            except Exception as e:
+                log.warning("guide file for profile %s: %s", pid, redact(str(e) or type(e).__name__)[:200])
+                raise
+        t = _epg_builds[pid] = asyncio.create_task(run())
+    return t
+
+
+async def _epg_file(pid, base):
+    """Path of an up-to-date cached guide, or an older one if the rebuild is slow; None means build it live."""
+    state = await asyncio.to_thread(outputs.cache_state, pid, base)
+    gz = outputs.cache_paths(pid)[0]
+    if state == "fresh":
+        return gz
+    t = _epg_build(pid, base)
+    try:
+        await asyncio.wait_for(asyncio.shield(t), EPG_WAIT)
+        return gz
+    except asyncio.TimeoutError:
+        return gz if state == "stale" else None
+    except Exception:
+        return None
+
+
+async def warm_guides():
+    """Rebuild cached guides that went out of date (only profiles a server has already asked for)."""
+    import json as _json
+    d = config.DATA / "cache"
+    if not d.is_dir():
+        return
+    for meta in d.glob("epg-*.json"):
+        try:
+            pid, base = int(meta.stem[4:]), _json.loads(meta.read_text())["base"]
+        except (ValueError, KeyError, OSError):
+            continue
+        with db.conn() as c:
+            gone = c.execute("SELECT 1 FROM profiles WHERE id=?", (pid,)).fetchone() is None
+        if gone:
+            outputs.drop_cache(pid)
+            continue
+        if await asyncio.to_thread(outputs.cache_state, pid, base) == "stale":
+            try:
+                await _epg_build(pid, base)
+            except Exception:
+                pass
+
+
 @app.get("/o/{token}/epg.xml")
-def out_epg(request: Request, token: str):
-    p = _token_profile(token)
-    return StreamingResponse(outputs.xmltv(p["id"], base=base_url(request)), media_type="application/xml")
+async def out_epg(request: Request, token: str):
+    p = await asyncio.to_thread(_token_profile, token)
+    base = base_url(request)
+    f = await _epg_file(p["id"], base)
+    if f is not None:
+        return StreamingResponse(iterate_in_threadpool(outputs.gunzip_file(f)), media_type="application/xml")
+    return StreamingResponse(outputs.xmltv(p["id"], base=base), media_type="application/xml")
 
 
 @app.get("/o/{token}/epg.xml.gz")
-def out_epg_gz(request: Request, token: str):
-    p = _token_profile(token)
-    return StreamingResponse(outputs.gzip_chunks(outputs.xmltv(p["id"], base=base_url(request))), media_type="application/gzip")
+async def out_epg_gz(request: Request, token: str):
+    p = await asyncio.to_thread(_token_profile, token)
+    base = base_url(request)
+    f = await _epg_file(p["id"], base)
+    if f is not None:
+        return StreamingResponse(iterate_in_threadpool(outputs.read_file(f)), media_type="application/gzip")
+    return StreamingResponse(outputs.gzip_chunks(outputs.xmltv(p["id"], base=base)), media_type="application/gzip")
 
 
 def _visible(token, cid):
@@ -2156,7 +2367,7 @@ async def out_stream(request: Request, token: str, cid: int):
     p = await asyncio.to_thread(_visible, token, cid)
     if not p:
         raise HTTPException(404, "unknown channel")
-    label = auth.client_ip(request) or "viewer"
+    label = f"{p['name']} · {auth.client_ip(request) or 'viewer'}"
     try:
         s, q = await manager.join(cid, label, audio_aac=bool(p["audio_aac"]), lang=p["audio_lang"])
     except NoStream as e:

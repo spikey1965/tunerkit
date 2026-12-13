@@ -2,7 +2,7 @@
 import re
 import time
 
-from . import outputs
+from . import config, outputs
 
 SLOT = 1800          # the grid starts on a half hour
 HOURS = 3
@@ -159,6 +159,31 @@ def schedule(c, ch, p, rule_id=None):
                     (ch["id"], ch["name"], p["title"] or ch["name"], p["sub_title"] or "", p["episode"] or "",
                      p["descr"] or "", p["start"], p["stop"], rule_id, int(time.time())))
     return cur.lastrowid if cur.rowcount else None
+
+
+def clashes(c, now=None):
+    """Upcoming recordings that need more of a provider's connections at once than it allows.
+    Returns {recording id: (source name, limit, how many channels at once)}. Each recording is counted on its
+    channel's first stream's source; recordings of the same channel share one connection. Live viewers and
+    recordings made by Plex itself aren't known in advance, so this can only under-count."""
+    now = now or int(time.time())
+    rows = [dict(r) for r in c.execute(
+        """SELECT r.id, r.channel_id, r.start - ? AS a, r.stop + ? AS b, src.id AS sid, src.name AS sname, src.max_streams
+           FROM recordings r
+           JOIN channel_streams cs ON cs.channel_id=r.channel_id
+                AND cs.priority=(SELECT MIN(priority) FROM channel_streams WHERE channel_id=r.channel_id)
+           JOIN streams s ON s.id=cs.stream_id JOIN sources src ON src.id=s.source_id
+           WHERE r.status IN ('scheduled','recording') AND r.stop + ? > ? AND src.max_streams > 0""",
+        (config.REC_BEFORE, config.REC_AFTER, config.REC_AFTER, now))]
+    out = {}
+    for r in rows:
+        same = [x for x in rows if x["sid"] == r["sid"] and x["a"] < r["b"] and x["b"] > r["a"]]
+        for t in {max(x["a"], r["a"]) for x in same}:          # the busiest moment starts when one of them starts
+            chans = {x["channel_id"] for x in same if x["a"] <= t < x["b"]}
+            if len(chans) > r["max_streams"]:
+                out[r["id"]] = (r["sname"], r["max_streams"], len(chans))
+                break
+    return out
 
 
 def add_rule(c, ch, title):

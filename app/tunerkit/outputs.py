@@ -232,3 +232,86 @@ def device_xml(profile, base):
   </device>
 </root>
 """
+
+
+# ---------------------------------------------------------------- guide file cache
+# Building epg.xml for thousands of channels takes seconds; Plex and Jellyfin can give up waiting. The gzip file is
+# built once (after refreshes, or when out of date) and then served straight from disk.
+
+CACHE_MAX_AGE = 3 * 3600     # the guide window slides with the clock: rebuild at least this often
+
+
+def _cache_dir():
+    return config.DATA / "cache"
+
+
+def cache_paths(profile_id):
+    d = _cache_dir()
+    return d / f"epg-{int(profile_id)}.xml.gz", d / f"epg-{int(profile_id)}.json"
+
+
+def cache_state(profile_id, base):
+    """'fresh', 'stale' (a file exists but something changed) or None (no usable file)."""
+    import json
+    gz, meta = cache_paths(profile_id)
+    try:
+        m = json.loads(meta.read_text())
+    except (OSError, ValueError):
+        return None
+    if not gz.is_file() or m.get("base") != base or m.get("days") != config.EPG_DAYS:
+        return None
+    with db.conn() as c:
+        gen = db.out_gen(c)
+    if m.get("gen") == gen and time.time() - m.get("built", 0) < CACHE_MAX_AGE:
+        return "fresh"
+    return "stale"
+
+
+def build_cache(profile_id, base):
+    """Write the profile's gzip guide to the cache (temp file + rename, so readers never see half a file)."""
+    import json
+    import os
+    d = _cache_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    gz, meta = cache_paths(profile_id)
+    with db.conn() as c:
+        gen = db.out_gen(c)        # read before building: a change during the build leaves it marked stale
+    t0 = time.time()
+    tmp = gz.with_suffix(f".tmp{os.getpid()}")
+    try:
+        with open(tmp, "wb") as f:
+            for chunk in gzip_chunks(xmltv(profile_id, base=base)):
+                f.write(chunk)
+        os.replace(tmp, gz)
+    finally:
+        tmp.unlink(missing_ok=True)
+    meta.write_text(json.dumps({"gen": gen, "built": int(t0), "base": base, "days": config.EPG_DAYS,
+                                "seconds": round(time.time() - t0, 1)}))
+    return time.time() - t0
+
+
+def drop_cache(profile_id):
+    for p in cache_paths(profile_id):
+        p.unlink(missing_ok=True)
+
+
+def read_file(path):
+    """Chunks of a cached file. Opened once, so a rebuild replacing it mid-read doesn't mix two versions."""
+    with open(path, "rb") as f:
+        while True:
+            data = f.read(1 << 16)
+            if not data:
+                return
+            yield data
+
+
+def gunzip_file(path):
+    """Plain XML chunks from a cached gzip file."""
+    z = zlib.decompressobj(31)
+    for data in read_file(path):
+        out = z.decompress(data)
+        if out:
+            yield out
+    tail = z.flush()
+    if tail:
+        yield tail

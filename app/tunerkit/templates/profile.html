@@ -4,6 +4,8 @@
 <div class="card"><h2 style="margin-top:0">Addresses for {{ p.kind|capitalize if p.kind != 'generic' else 'your player' }}</h2>
 {% include "_server_addresses.html" %}
 <form method="post" action="/profiles/{{ p.id }}/token" data-confirm="Make new addresses? The current ones stop working."><button>Make new addresses</button> {{ tip('new_addresses') }}</form>
+{% if p.kind == 'plex' or discovery_on %}<p class="small mut" style="margin-bottom:0">Device ID {{ p.device_id }}{% if not device_ok %} <span class="warn">(made by an older Tunerkit: network discovery may not show it)</span>{% endif %}</p>
+{% if not device_ok %}<form method="post" action="/profiles/{{ p.id }}/device-id" data-confirm="Make a new device ID? Plex and Jellyfin will see a new tuner, so you'll add it again there."><button>Make a new device ID</button> {{ tip('device_id') }}</form>{% endif %}{% endif %}
 </div>
 
 {% include "_connect_server.html" %}

@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 
 
 def _flag(name, default):
@@ -31,6 +31,8 @@ TRUSTED_PROXIES = [p.strip() for p in os.environ.get("TK_TRUSTED_PROXIES", "").s
 RECORDINGS = Path(os.environ["TK_RECORDINGS"]) if os.environ.get("TK_RECORDINGS") else None
 # films and series: a folder Jellyfin/Emby use as a library; Tunerkit writes .strm files there. Empty = off.
 VOD_LIBRARY = Path(os.environ["TK_VOD_LIBRARY"]) if os.environ.get("TK_VOD_LIBRARY") else None
+# experimental: answer HDHomeRun network discovery (UDP 65001). Needs host networking. Not documented yet.
+DISCOVERY = _flag("TK_DISCOVERY", "off")
 REC_BEFORE = int(os.environ.get("TK_REC_BEFORE", "60"))     # seconds to start early
 REC_AFTER = int(os.environ.get("TK_REC_AFTER", "180"))      # seconds to run over
 
