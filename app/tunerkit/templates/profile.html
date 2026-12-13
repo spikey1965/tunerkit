@@ -18,11 +18,12 @@
 <label>Start number<input name="start_number" type="number" min="1" value="{{ p.start_number }}" style="width:90px"></label>
 <label><span class="lbl">Tuners shown to Plex {{ tip('tuner_count') }}</span><input name="tuner_count" type="number" min="1" max="32" value="{{ p.tuner_count }}" style="width:70px"></label>
 <label><span><input type="checkbox" name="dummy_epg" value="1" {{ 'checked' if p.dummy_epg }}> Placeholder guide for channels with none {{ tip('dummy_epg') }}</span></label>
+<label><span class="lbl">Picture {{ tip('transcode') }}</span><select name="transcode"><option value="">As it comes (no transcoding)</option>{% for v in ('1080', '720', '480') %}<option value="{{ v }}" {{ 'selected' if p.transcode == v }}>Transcode to {{ v }}p</option>{% endfor %}</select></label>
 <label><span><input type="checkbox" name="audio_aac" value="1" {{ 'checked' if p.audio_aac }}> Plex-friendly audio (convert to AAC stereo) {{ tip('audio_aac') }}</span></label>
 <label><span class="lbl">Audio language {{ tip('audio_lang') }}</span><select name="audio_lang"><option value="">The channel's first track</option>{% for code, name, _ in languages %}<option value="{{ code }}" {{ 'selected' if p.audio_lang == code }}>{{ name }}</option>{% endfor %}</select></label>
 <label><span><input type="checkbox" name="in_guide" value="1" {{ 'checked' if p.in_guide }}> Show in the TV Guide {{ tip('in_guide') }}</span></label>
 </div>
-<p class="small mut">Audio language is used with Plex-friendly audio, which keeps one track: where a channel sends several languages, this one plays (from the second time it's tuned; Tunerkit learns each channel's languages as it plays). Without it, every track is passed on, and Jellyfin, Emby and most players pick by their own language setting.</p>
+<p class="small mut">Audio language is used with Plex-friendly audio or transcoding, which keep one track: where a channel sends several languages, this one plays (from the second time it's tuned; Tunerkit learns each channel's languages as it plays). Without it, every track is passed on, and Jellyfin, Emby and most players pick by their own language setting.</p>
 <h3>Groups</h3>
 <label><input type="checkbox" name="all_groups" value="1" {{ 'checked' if p.all_groups }}> Every switched-on channel (ignore the ticks below)</label> {{ tip('all_groups') }}
 <input type="hidden" name="groups_sent" value="1">

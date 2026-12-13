@@ -1,5 +1,9 @@
 """Stream proxy. One upstream connection per channel, shared by every viewer of it (saves provider slots),
-with ordered fail-over across the channel's streams and per-source connection limits."""
+with ordered fail-over across the channel's streams and per-source connection limits.
+
+The channel's session keeps the stream as it is. Servers that want it changed (AAC audio, or a smaller video)
+get a variant session fed from it by its own ffmpeg (transcode.py), shared by everyone wanting the same variant,
+so however many servers, languages and qualities are watching, the provider sees one connection."""
 import asyncio
 import json
 import logging
@@ -7,7 +11,7 @@ import time
 
 import httpx
 
-from . import audio, catalog, config, db
+from . import audio, catalog, config, db, transcode
 from .redact import redact
 
 log = logging.getLogger("tunerkit.proxy")
@@ -15,6 +19,8 @@ CHUNK = 64 * 1024
 QUEUE_MAX = 512          # chunks buffered per viewer (~32 MB) before a stalled viewer is dropped
 MAX_SHORT_RUNS = 5       # give up after this many reconnects that each lasted under SHORT_RUN seconds
 SHORT_RUN = 10
+VARIANT_BUFFER = 64 * 2**20   # bytes of the channel's stream a variant's ffmpeg may fall behind before it is stopped
+NEW_STREAM = object()         # put on variants' queues when the channel moves to another stream
 
 
 class NoStream(Exception):
@@ -45,8 +51,8 @@ def browser_args(a):
             "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "1000000", "pipe:1"]
 
 
-def upstream_args(url, hdrs, hls, audio_aac, track=0):
-    """ffmpeg reading the provider: copy as is (every audio track), or for Plex-friendly audio one track as AAC.
+def upstream_args(url, hdrs, hls):
+    """ffmpeg reading the provider and copying it as is (every audio track; variants pick from them).
     HLS keeps ffmpeg's own choice of the best video and audio."""
     args = [config.FFMPEG, "-hide_banner", "-nostats", "-loglevel", "level+info", "-nostdin"]
     if url.lower().startswith(("http://", "https://")):
@@ -61,16 +67,9 @@ def upstream_args(url, hdrs, hls, audio_aac, track=0):
     if hls:
         # HLS master playlists carry every quality: let ffmpeg pick the best video + audio, not all of them
         args += ["-sn", "-dn"]
-    elif audio_aac:
-        args += ["-map", "0:v:0?", "-map", f"0:a:{int(track)}?"]
     else:
         args += ["-map", "0:v?", "-map", "0:a?"]   # keep every audio language of a single programme
-    if audio_aac:
-        # video untouched; audio to plain AAC stereo, which Plex passes through instead of re-encoding
-        args += ["-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000"]
-    else:
-        args += ["-c", "copy"]
-    return args + ["-f", "mpegts", "pipe:1"]
+    return args + ["-c", "copy", "-f", "mpegts", "pipe:1"]
 
 
 class _Stderr:
@@ -135,10 +134,18 @@ def log_watch(channel_id, channel_name, source_name, viewers, start, stop, nbyte
 
 
 class Session:
-    def __init__(self, channel_id, audio_aac=False, lang=""):
+    def __init__(self, channel_id, variant="", lang="", parent=None):
         self.channel_id = channel_id
-        self.audio_aac = audio_aac
-        self.lang = lang                 # preferred audio language when only one track is kept
+        self.variant = variant           # "" = the stream as it is; else a transcode.VARIANTS name made from parent
+        self.lang = lang                 # preferred audio language when only one track is kept (variants)
+        self.parent = parent             # the channel's session a variant reads from
+        self.pq = None                   # a variant's queue on its parent (unbounded; pq_bytes is its limit)
+        self.pq_bytes = 0
+        self.variant_qs = {}             # on a channel's session: variant queue -> variant session
+        self.proc = None                 # a variant's ffmpeg
+        self.restarts = 0                # a variant's ffmpeg restarts (the channel moved to another stream)
+        self.restart_at = 0              # self.bytes when it last restarted
+        self.key = Manager._key(channel_id, variant, lang)
         self.tracks = []                 # audio languages of the stream now playing (audio.parse_dump)
         self.stream_id = None
         self.channel_name = ""
@@ -182,37 +189,85 @@ class Manager:
         return usage.count(source_id) + sum(1 for s in self.sessions.values()
                                             if s is not besides and not s.done and s.source_id == source_id)
 
+    def _variants(self, s):
+        return [v for v in s.variant_qs.values() if not v.done]
+
+    def viewers(self, s):
+        """Everyone watching a channel: on its own stream, and on every variant made from it."""
+        own = [label for q, label in s.clients.items() if q not in s.variant_qs]
+        return sorted(own + [label for v in self._variants(s) for label in v.clients.values()])
+
     def info(self):
+        """One row per channel being fetched (provider connections), whatever variants are made from it."""
         now = time.time()
-        return [{"channel_id": s.channel_id, "channel": s.channel_name, "source": s.source_name,
-                 "stream": s.stream_name, "mode": s.mode, "viewers": sorted(s.clients.values()),
-                 "seconds": int(now - s.started), "mbytes": round(s.bytes / 1e6, 1),
-                 "kbps": int(s.bytes * 8 / 1000 / max(1, now - s.started))}
-                for s in self.sessions.values() if not s.done]
+        out = []
+        for s in self.sessions.values():
+            if s.done or s.parent is not None:
+                continue
+            vs = self._variants(s)
+            mode = " + ".join([s.mode] + [transcode.label(v.variant) + (f" ({v.lang})" if v.lang else "")
+                                          for v in vs if v.mode]) if s.mode else s.mode
+            out.append({"channel_id": s.channel_id, "channel": s.channel_name, "source": s.source_name,
+                        "stream": s.stream_name, "mode": mode, "viewers": self.viewers(s),
+                        "seconds": int(now - s.started), "mbytes": round(s.bytes / 1e6, 1),
+                        "kbps": int(s.bytes * 8 / 1000 / max(1, now - s.started)),
+                        "transcodes": sum(1 for v in vs if v.variant in transcode.PRESETS)})
+        return out
+
+    def transcodes(self):
+        return sum(1 for s in self.sessions.values() if not s.done and s.variant in transcode.PRESETS)
 
     @staticmethod
-    def _key(channel_id, audio_aac, lang=""):
-        return (channel_id, bool(audio_aac), lang if audio_aac else "")
+    def _key(channel_id, variant="", lang=""):
+        variant = variant if variant in transcode.VARIANTS else ""
+        return (channel_id, variant, lang if variant else "")
 
     # ------------------------------------------------------------ viewers
 
-    async def join(self, channel_id, label, audio_aac=False, lang=""):
-        lang = lang if audio_aac else ""
-        key = self._key(channel_id, audio_aac, lang)
+    def _session(self, channel_id):
+        """The channel's own session, started if needed (call with the lock held)."""
+        key = self._key(channel_id)
+        s = self.sessions.get(key)
+        if s is None or s.done:
+            s = Session(channel_id)
+            self.sessions[key] = s
+            s.task = asyncio.create_task(self._run(s))
+        if s.linger:
+            s.linger.cancel()
+            s.linger = None
+        return s
+
+    async def join(self, channel_id, label, variant="", lang=""):
+        """Watch a channel: as it is (variant ""), or as a transcode.VARIANTS variant."""
+        key = self._key(channel_id, variant, lang)
+        variant = key[1]
         async with self._lock:
-            s = self.sessions.get(key)
-            if s is None or s.done:
-                s = Session(channel_id, audio_aac, lang)
-                self.sessions[key] = s
-                s.task = asyncio.create_task(self._run(s))
-            if s.linger:
-                s.linger.cancel()
-                s.linger = None
+            live = self.sessions.get(key)
+            if (variant in transcode.PRESETS and (live is None or live.done)
+                    and self.transcodes() >= config.MAX_TRANSCODES):      # checked before opening the provider
+                raise NoStream("transcoding is switched off in Settings" if config.MAX_TRANSCODES <= 0 else
+                               f"all {config.MAX_TRANSCODES} transcodes are in use")
+            base = self._session(channel_id)
+            if not variant:
+                s = base
+            else:
+                s = self.sessions.get(key)
+                if s is None or s.done:
+                    s = Session(channel_id, variant, key[2], parent=base)
+                    s.pq = asyncio.Queue()
+                    base.clients[s.pq] = f"{transcode.label(variant)} for {channel_id}"
+                    base.variant_qs[s.pq] = s
+                    self.sessions[key] = s
+                    s.task = asyncio.create_task(self._run_variant(s))
+                if s.linger:
+                    s.linger.cancel()
+                    s.linger = None
+                base.seen.add(label)                 # the watch history is kept per provider connection
             q = asyncio.Queue(QUEUE_MAX)
             s.clients[q] = label
             s.seen.add(label)
         try:
-            await asyncio.wait_for(s.event.wait(), timeout=max(30, config.FIRST_BYTE_TIMEOUT * 4))
+            await asyncio.wait_for(s.event.wait(), timeout=max(30, config.FIRST_BYTE_TIMEOUT * 4) + (40 if variant else 0))
         except asyncio.TimeoutError:
             self.leave(s, q)
             raise NoStream("no stream started in time")
@@ -298,7 +353,8 @@ class Manager:
         return gen()
 
     def leave(self, s, q):
-        s.clients.pop(q, None)
+        if q is not None:
+            s.clients.pop(q, None)
         if not s.clients and not s.done and s.linger is None:
             s.linger = asyncio.get_running_loop().call_later(config.LINGER, self._close_if_idle, s)
 
@@ -310,12 +366,29 @@ class Manager:
     def _send(self, s, chunk):
         s.bytes += len(chunk)
         for q in list(s.clients):
-            try:
-                q.put_nowait(chunk)
-            except asyncio.QueueFull:
-                log.info("dropping a stalled viewer of %s", s.channel_name)
-                self._end(q)
-                self.leave(s, q)      # starts the idle timer if that was the last viewer
+            v = s.variant_qs.get(q)
+            if v is not None:
+                if v.pq_bytes + len(chunk) <= VARIANT_BUFFER:
+                    v.pq_bytes += len(chunk)
+                    q.put_nowait(chunk)
+                    continue
+                log.warning("%s: the %s fell %d MB behind the stream, so its %d viewer(s) were stopped%s",
+                            s.channel_name, transcode.label(v.variant), VARIANT_BUFFER // 2**20, len(v.clients),
+                            " (if this keeps happening: a lower quality, a graphics chip, or fewer transcodes)"
+                            if v.variant in transcode.PRESETS else "")
+            else:
+                try:
+                    q.put_nowait(chunk)
+                    continue
+                except asyncio.QueueFull:
+                    log.info("dropping a stalled viewer of %s", s.channel_name)
+            self._end(q)
+            self.leave(s, q)      # starts the idle timer if that was the last viewer
+
+    def _new_stream(self, s):
+        """The channel starts sending from a (possibly different) stream: variants restart their ffmpeg on it."""
+        for q in s.variant_qs:
+            q.put_nowait(NEW_STREAM)
 
     @staticmethod
     def _end(q):
@@ -381,9 +454,8 @@ class Manager:
             s.event.set()
             for q in list(s.clients):
                 self._end(q)
-            key = self._key(s.channel_id, s.audio_aac, s.lang)
-            if self.sessions.get(key) is s:
-                del self.sessions[key]
+            if self.sessions.get(s.key) is s:
+                del self.sessions[s.key]
             if s.bytes:
                 asyncio.get_running_loop().run_in_executor(
                     None, log_watch, s.channel_id, s.channel_name, s.source_name, sorted(s.seen), s.started, time.time(), s.bytes)
@@ -393,7 +465,7 @@ class Manager:
         hdrs = json.loads(st["headers"]) if st["headers"] else {}
         url = st["url"]
         hls = url.split("?")[0].lower().endswith(".m3u8")
-        if st["remux"] or hls or s.audio_aac:
+        if st["remux"] or hls:
             return await self._pump_ffmpeg(s, st, url, hdrs, hls)
         req_headers = {}
         if hdrs.get("user_agent"):
@@ -418,6 +490,7 @@ class Manager:
                 raise _Failed("no data" if not isinstance(e, httpx.HTTPError) else type(e).__name__)
             s.mode = "direct"
             await asyncio.to_thread(_mark, st["id"], True)
+            self._new_stream(s)
             s.event.set()
             self._send(s, first)
             sent = len(first)
@@ -432,8 +505,7 @@ class Manager:
             await resp.aclose()
 
     async def _pump_ffmpeg(self, s, st, url, hdrs, hls=False):
-        track = audio.pick(s.tracks, s.lang) if s.audio_aac and not hls else 0
-        args = upstream_args(url, hdrs, hls, s.audio_aac, track)
+        args = upstream_args(url, hdrs, hls)
         try:
             proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE,
                                                         stderr=asyncio.subprocess.PIPE)
@@ -460,8 +532,9 @@ class Manager:
                 first = b""
             if not first:
                 raise _Failed("ffmpeg: " + se.last_error())
-            s.mode = "ffmpeg+aac" if s.audio_aac else "ffmpeg"
+            s.mode = "ffmpeg"
             await asyncio.to_thread(_mark, st["id"], True)
+            self._new_stream(s)
             s.event.set()
             self._send(s, first)
             sent = len(first)
@@ -480,6 +553,140 @@ class Manager:
                     pass
                 await proc.wait()
             drainer.cancel()
+
+
+    # ------------------------------------------------------------ variants (transcode.py)
+
+    async def _run_variant(self, s):
+        """Make a variant from the parent session's stream with ffmpeg, for every viewer of that variant. When the
+        channel moves to another stream (its ids, codecs or size may differ) ffmpeg is restarted on it; the
+        viewers stay connected and see a jump."""
+        base, tasks = s.parent, []
+        try:
+            try:
+                await asyncio.wait_for(base.event.wait(), timeout=max(30, config.FIRST_BYTE_TIMEOUT * 4))
+            except asyncio.TimeoutError:
+                raise NoStream("no stream started in time")
+            if base.failed:
+                raise NoStream(base.failed)
+            while True:
+                restart = await self._variant_pass(s, base, tasks)
+                if not restart:
+                    break
+                s.restarts += 1
+                s.restart_at = s.bytes
+                log.info("%s: %s restarted on the new stream", base.channel_name, transcode.label(s.variant))
+            if base.failed:
+                s.failed = base.failed
+        except asyncio.CancelledError:
+            pass
+        except NoStream as e:
+            s.failed = str(e)
+            log.warning("channel %s: %s", base.channel_name or s.channel_id, e)
+        except Exception as e:
+            s.failed = "proxy error: " + redact(f"{type(e).__name__}: {e}")
+            log.warning("channel %s: %s", s.channel_id, s.failed)
+        finally:
+            s.done = True
+            s.event.set()
+            for q in list(s.clients):
+                self._end(q)
+            if self.sessions.get(s.key) is s:
+                del self.sessions[s.key]
+            base.variant_qs.pop(s.pq, None)
+            self.leave(base, s.pq)                   # the channel lingers, then closes, if no one else watches
+            for t in tasks:
+                t.cancel()
+            self._reap(s.proc)
+
+    @staticmethod
+    def _reap(proc):
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            asyncio.get_running_loop().create_task(proc.wait())
+
+    async def _variant_pass(self, s, base, tasks):
+        """One ffmpeg run of a variant. Returns True if the channel moved to a new stream (run again)."""
+        track = audio.pick(base.tracks, s.lang)
+        args = await asyncio.to_thread(transcode.variant_args, s.variant, track)   # may test the encoder once
+        try:
+            proc = await asyncio.create_subprocess_exec(*args,
+                                                        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                                                        stderr=asyncio.subprocess.PIPE)
+        except (FileNotFoundError, PermissionError):
+            raise NoStream("ffmpeg is not installed")
+        s.proc = proc
+        se = _Stderr()
+        moved = asyncio.Event()
+
+        async def writer():
+            written = 0
+            try:
+                while True:
+                    item = await s.pq.get()
+                    if item is None:
+                        break
+                    if item is NEW_STREAM:
+                        if written:
+                            moved.set()
+                            break
+                        continue                    # nothing sent to this ffmpeg yet: carry on with it
+                    s.pq_bytes -= len(item)
+                    proc.stdin.write(item)
+                    written += len(item)
+                    await proc.stdin.drain()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except Exception:
+                    pass
+
+        async def drain():
+            while True:
+                line = await proc.stderr.readline()
+                if not line:
+                    return
+                se.feed(line)
+                if se.tracks is not None and se.tracks != base.tracks and not base.mode.startswith("ffmpeg"):
+                    base.tracks = se.tracks          # learnt here when the stream is passed straight through
+                    if base.stream_id:
+                        await asyncio.to_thread(_save_langs, base.stream_id, se.tracks)
+
+        for t in tasks:
+            t.cancel()
+        tasks[:] = [asyncio.create_task(writer()), asyncio.create_task(drain())]
+        try:
+            try:
+                first = await asyncio.wait_for(proc.stdout.read(CHUNK), max(20, config.FIRST_BYTE_TIMEOUT * 2))
+            except asyncio.TimeoutError:
+                first = b""
+            if not first:
+                if moved.is_set():
+                    return True
+                raise NoStream(f"{transcode.label(s.variant)}: ffmpeg: " + se.last_error())
+            if not s.event.is_set():
+                s.channel_name, s.source_id = base.channel_name, None
+                s.mode = transcode.label(s.variant)
+                s.event.set()
+            self._send(s, first)
+            while True:
+                chunk = await proc.stdout.read(CHUNK)
+                if not chunk:
+                    break
+                self._send(s, chunk)
+            if moved.is_set():
+                return True
+            if not base.failed and not base.done and s.clients:
+                log.warning("channel %s: the %s stopped (ffmpeg: %s)", base.channel_name, transcode.label(s.variant),
+                            se.last_error())
+            return False
+        finally:
+            self._reap(proc)
 
 
 manager = Manager()

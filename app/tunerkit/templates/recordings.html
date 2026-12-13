@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}Recordings{% endblock %}{% block body %}
 <h1>Recordings</h1>
-{% if not rec_on %}<div class="card warn">Recording is switched off: no recordings folder is set up. Set <code>TK_RECORDINGS</code> to a folder your media server watches.</div>
+{% if not rec_on %}<div class="card warn">Recording is switched off: no recordings folder is set up. {% if is_admin %}Set <code>TK_RECORDINGS</code> to a folder your media server watches.{% else %}Ask an admin to set it up.{% endif %}</div>
 {% else %}<p class="small mut">Saved to <code>{{ folder }}</code>, which Plex picks up. Each recording uses one provider connection while it runs.</p>{% endif %}
 <div class="card"><table><thead><tr><th>When</th><th>Programme</th><th>Channel</th><th>Status</th><th></th></tr></thead><tbody>
 {% for r in recs %}<tr><td style="white-space:nowrap">{{ r.start|day }} {{ r.start|clock }}–{{ r.stop|clock }}</td>

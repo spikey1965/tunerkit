@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% block title %}Your account{% endblock %}{% block body %}
+<h1>Your account</h1>
+<div class="card">
+<p>Signed in as <b>{{ user }}</b> ({{ 'admin' if is_admin else 'viewer' }}).{% if lineup %} Your line-up: <b>{{ lineup }}</b>.{% elif not is_admin %} No line-up yet: ask an admin.{% endif %}</p>
+</div>
+
+<h2 id="xtream">Xtream apps (TiviMate, IPTV Smarters...) {{ tip('xtream_app') }}</h2>
+<div class="card">
+{% if new_app %}<p class="ok">Your new app password: <code class="url">{{ new_app }}</code> It's shown only now, so put it in your app straight away.</p>{% endif %}
+<table class="kv"><tbody>
+<tr><th>Server address</th><td><code class="url">{{ server }}</code></td></tr>
+<tr><th>Username</th><td><code class="url">{{ user }}</code></td></tr>
+<tr><th>Password</th><td>{% if new_app %}<code class="url">{{ new_app }}</code>{% elif me and me.has_app %}Set (shown only when it's made){% else %}None yet{% endif %}</td></tr>
+</tbody></table>
+<p class="small mut">In the app, pick "Xtream Codes" (sometimes called "Xtream login") and enter these. You'll see {% if lineup %}the channels of {{ lineup }}{% elif is_admin %}the channels of your first server (pick a line-up for your account under Settings → Accounts){% else %}your line-up's channels{% endif %}, with their TV guide.</p>
+<div class="row"><form method="post" action="/account/app-password" class="inline"><button class="primary">{{ 'Make a new app password' if me and me.has_app else 'Make an app password' }}</button></form>
+{% if me and me.has_app %}<form method="post" action="/account/app-password" class="inline" data-confirm="Remove the app password? Apps using it stop working."><input type="hidden" name="clear" value="1"><button>Remove it</button></form>{% endif %}</div>
+</div>
+
+<h2 id="password">Password</h2>
+<div class="card">
+<form method="post" action="/account/password" class="row">
+<input type="hidden" name="username" value="{{ user }}" autocomplete="username">
+<label>Current password<input type="password" name="current" required autocomplete="current-password"></label>
+<label>New password<input type="password" name="new" required minlength="10" autocomplete="new-password"></label>
+<label>New password again<input type="password" name="again" required minlength="10" autocomplete="new-password"></label>
+<button class="primary">Change password</button></form>
+<p class="small mut">Changing it signs you out everywhere, this browser too.</p>
+</div>
+{% endblock %}

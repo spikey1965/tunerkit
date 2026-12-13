@@ -152,12 +152,12 @@ def search_events(c, q, shown):
 
 # ---------------------------------------------------------------- recordings
 
-def schedule(c, ch, p, rule_id=None):
-    """Book one airing. Returns the recording id, or None if it was already booked."""
+def schedule(c, ch, p, rule_id=None, owner=None):
+    """Book one airing for `owner` (an account name). Returns the recording id, or None if it was already booked."""
     cur = c.execute("""INSERT OR IGNORE INTO recordings(channel_id, channel_name, title, sub_title, episode, descr,
-                       start, stop, rule_id, created) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                       start, stop, rule_id, created, owner) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                     (ch["id"], ch["name"], p["title"] or ch["name"], p["sub_title"] or "", p["episode"] or "",
-                     p["descr"] or "", p["start"], p["stop"], rule_id, int(time.time())))
+                     p["descr"] or "", p["start"], p["stop"], rule_id, int(time.time()), owner))
     return cur.lastrowid if cur.rowcount else None
 
 
@@ -186,9 +186,9 @@ def clashes(c, now=None):
     return out
 
 
-def add_rule(c, ch, title):
-    c.execute("INSERT OR IGNORE INTO record_rules(channel_id, title, created) VALUES(?,?,?)",
-              (ch["id"], title, int(time.time())))
+def add_rule(c, ch, title, owner=None):
+    c.execute("INSERT OR IGNORE INTO record_rules(channel_id, title, created, owner) VALUES(?,?,?,?)",
+              (ch["id"], title, int(time.time()), owner))
     rid = c.execute("SELECT id FROM record_rules WHERE channel_id=? AND title=?", (ch["id"], title)).fetchone()[0]
     return rid, apply_rules(c, rid)
 
@@ -196,7 +196,8 @@ def add_rule(c, ch, title):
 def apply_rules(c, rule_id=None, now=None):
     """Book every upcoming airing that matches a series rule. Returns how many were newly booked."""
     now = now or int(time.time())
-    q = "SELECT ch.*, r.id AS rule_id, r.title AS rule_title FROM record_rules r JOIN channels ch ON ch.id=r.channel_id"
+    q = ("SELECT ch.*, r.id AS rule_id, r.title AS rule_title, r.owner AS rule_owner FROM record_rules r "
+         "JOIN channels ch ON ch.id=r.channel_id")
     rules = c.execute(q + (" WHERE r.id=?" if rule_id else ""), (rule_id,) if rule_id else ()).fetchall()
     n = 0
     for r in rules:
@@ -204,7 +205,7 @@ def apply_rules(c, rule_id=None, now=None):
             continue
         for p in c.execute("""SELECT * FROM programmes WHERE source_id=? AND xml_id=? AND title=? AND start>?""",
                            (r["epg_source_id"], r["epg_xml_id"], r["rule_title"], now)).fetchall():
-            if schedule(c, r, p, r["rule_id"]):
+            if schedule(c, r, p, r["rule_id"], r["rule_owner"]):
                 n += 1
     return n
 

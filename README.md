@@ -6,7 +6,7 @@
 
 Tunerkit sits between your TV sources and everything that plays them. Add an HDHomeRun tuner or an M3U playlist once, choose the channels, and Tunerkit gives every app the same tidy channel list with a guide.
 
-> **Beta (0.4.0).** Tested in Docker on Debian 13 and TrueNAS with Plex (as a tuner and through the Plex share) and Jellyfin 12.4, with an HDHomeRun CONNECT DUO's Freeview channel list, and with an Xtream Codes login's catalogue of about 19,000 films and 4,000 series. Please report anything that goes wrong.
+> **Beta (0.5.0).** Tested in Docker on Debian 13 and TrueNAS with Plex (as a tuner and through the Plex share) and Jellyfin 12.4, with an HDHomeRun CONNECT DUO's Freeview channel list, and with an Xtream Codes login's catalogue of about 19,000 films and 4,000 series. Please report anything that goes wrong.
 
 ## What it does
 
@@ -16,6 +16,9 @@ Tunerkit sits between your TV sources and everything that plays them. Add an HDH
 - A tuner for Plex. Plex's Live TV & DVR only accepts tuners, so Tunerkit looks like an HDHomeRun to it.
 - An M3U playlist and XMLTV guide for Jellyfin, Emby and player apps (Kodi, TiviMate, VLC).
 - A separate channel list for each server, with its own numbers and private addresses.
+- Accounts: add people as admins or viewers. A viewer gets the TV guide, the player and their own recordings (and films and series if you allow it) for the channels of one server's list, and nothing else.
+- An Xtream Codes login for apps like TiviMate and IPTV Smarters. Each account makes its own app password and gets its own channel list and guide.
+- Transcoding, if you want it: a server can get its channels as 1080p, 720p or 480p H.264 with AAC stereo sound, for weak players or slow links. On the CPU, or on an Intel, AMD or NVIDIA graphics chip.
 - Quick setup: after you create your login, five short steps take you through your IPTV (Xtream login or M3U link), the TV guide, which channel groups to switch on, your media server, and channel numbers. Every step can be skipped.
 - Channel numbers from real line-ups in 97 countries: Sky Q, Virgin, Freeview, Freesat and others in the UK; HD+, Sky and Vodafone in Germany; Sky Italia and Tivù Sat; cable, satellite and antenna line-ups in the USA and Canada; and more. Tunerkit matches your channels by name (and by call sign in North America), shows the list for you to check, then renumbers them. One-step undo. (The line-ups come from Plex's TV guide service, so this needs a Plex token; a free Plex account is enough.)
 - Free TV guides by country, added with one click (EPGShare01, epg.pw), or any XMLTV address of your own.
@@ -24,7 +27,7 @@ Tunerkit sits between your TV sources and everything that plays them. Add an HDH
 - Help as you go: ⓘ bubbles explain settings, and tips suggest what to set up next (a connection limit, a guide, channel numbers, logos, channels that stopped playing).
 - Reorder: drag channels into order, or use ▲ ▼, A to Z, or favourites first.
 - Guide matching by XMLTV ID, then by name. You can also pick a match by hand.
-- One connection per channel, shared by everyone watching it. If a channel has several streams and one dies, it moves to the next.
+- One connection per channel, shared by everyone watching it, whatever sound or picture size each server gets. If a channel has several streams and one dies, it moves to the next.
 - Channel logos: see which channels are missing one, upload your own image, paste a link or use the guide's icon. Uploaded logos are kept inside Tunerkit.
 - Tidy names: suggestions for names like "UK: BBC ONE FHD" (tags removed, capitals fixed, or the guide's name). Nothing changes until you pick.
 - A Settings page for addresses, stream timings, the guide and recordings. Changes apply straight away, no restart. You can also change your password and download backups there.
@@ -73,6 +76,9 @@ Most settings can be changed later on Tunerkit's **Settings** page, without a re
 | `TK_AUTH` | `on` | `off` only if something else (a proxy login) protects the page |
 | `TK_TRUSTED_PROXIES` | | Your reverse proxy's address or range, so the real client address is logged |
 | `TK_LINGER` | `5` | Seconds a channel stays connected after the last viewer leaves (quick channel flips) |
+| `TK_MAX_TRANSCODES` | `2` | Transcodes running at once (each channel at each size counts once). `0` switches transcoding off |
+| `TK_ENCODER` | `cpu` | What does the transcoding: `cpu`, `vaapi` (Intel/AMD), `qsv` (Intel Quick Sync) or `nvenc` (NVIDIA, needs the `-nvidia` image) |
+| `TK_VAAPI_DEVICE` | `/dev/dri/renderD128` | Graphics device for `vaapi` |
 | `PUID` / `PGID` | `1000` | Owner of `/config` (and recordings) |
 
 ## First steps
@@ -91,6 +97,7 @@ After you create your login, **Quick setup** walks you through the steps below. 
 - **Emby:** Live TV → M3U Tuner + XMLTV guide provider. Emby lists Live TV channels only with Emby Premiere.
 - **Jellyfin or Emby, automatically:** on the server's page in Tunerkit (or Quick setup), use **Set it up for me** with the server's address and an API key (Jellyfin: Dashboard → API Keys; Emby: Settings → Advanced → API Keys). The key is used once and not stored.
 - **Players** (Kodi, TiviMate, VLC): the playlist and guide addresses.
+- **Xtream apps** (TiviMate, IPTV Smarters and others): on your **Account** page, press **Make an app password**. In the app choose Xtream Codes and enter the server address, your username and that app password. It's shown once; make a new one if you lose it.
 
 Anyone with these addresses can watch your channels, so keep them private. **Make new addresses** on a server's page replaces them.
 
@@ -105,6 +112,33 @@ If a source offers films and series, Tunerkit lists them on its **Films** and **
 
 Playing, downloading and the Plex share each use one of the source's connections, the same as a live channel. Downloads give way to anyone watching, and the Plex share never takes more than one connection, so live TV and recordings keep the rest.
 
+## Accounts and transcoding
+
+**Accounts.** Settings → Accounts. An admin can change everything. A viewer can only use the TV Guide, Watch and Recordings (their own), plus Films and Series if ticked, for the channels of the server picked as their line-up. Each account has an Account page for its password and its Xtream app password.
+
+**Transcoding.** On a server's page, set Picture to 1080p, 720p or 480p. Only do it where a player or link needs it. Everyone watching the same channel at the same size shares one transcode, and the provider still sees one connection per channel. At live speed one 1080i channel took about 0.8 of a CPU core and 280 MB at 1080p, 0.6 of a core and 170 MB at 720p, and 0.45 of a core and 120 MB at 480p (Ryzen 7 5700G). Allow for that in the container's memory limit.
+
+A graphics chip takes most of the work off the CPU:
+
+- **Intel or AMD:** pass the device in (`devices: ["/dev/dri:/dev/dri"]`, plus `group_add` with the group that owns `/dev/dri/renderD128`) and set the encoder to `vaapi` (or `qsv` for Intel). The normal image includes both.
+- **NVIDIA:** use `ghcr.io/spikey1965/tunerkit:latest-nvidia` (x86-64 only, about 390 MB), give it the card, and set the encoder to `nvenc`:
+
+  ```yaml
+      environment:
+        - TK_ENCODER=nvenc
+      deploy:
+        resources:
+          reservations:
+            devices:
+              - driver: nvidia
+                count: 1
+                capabilities: [gpu, video, compute, utility]
+  ```
+
+  On a GTX 1660 a 1080i channel transcodes about 10 times faster than live, using under half a CPU core.
+
+Tunerkit tries the chosen encoder once with a 2-second test picture. If it doesn't work (for example the card isn't passed in), it uses the CPU, says why in the log, and shows it on the Settings page.
+
 ## FAQ
 
 **Plex says it can't find the tuner.** Enter the address by hand, including `/hdhr/<token>`, and make sure `TK_BASE_URL` is an address Plex can reach (not `localhost`).
@@ -113,11 +147,11 @@ Playing, downloading and the Plex share each use one of the source's connections
 
 **A channel won't play in the browser.** Browsers can't play every video format. Channels sent as HEVC (H.265) or MPEG-2 may only play in Plex, Jellyfin or VLC. Plex and Jellyfin convert them for you.
 
-**How many people can watch at once?** As many as your source allows per channel. Everyone on the same channel shares one tuner or connection.
+**How many people can watch at once?** As many as your source allows per channel. Everyone on the same channel shares one tuner or connection, even when one server gets it transcoded.
 
 **Where do uploaded logos and backups go?** In `./config/logos` and `./config/backups`. Tunerkit backs up its database once a day and keeps the last 7; the Settings page has a **Back up now** button and download links.
 
-**I forgot my password.** There's no reset email. Stop Tunerkit and copy a backup from `./config/backups` over `./config/tunerkit.db` (one from before the password change), or move `tunerkit.db` away to start again from the setup page.
+**I forgot my password.** If another admin can sign in, they can set a new one under Settings → Accounts. Otherwise: there's no reset email. Stop Tunerkit and copy a backup from `./config/backups` over `./config/tunerkit.db` (one from before the password change), or move `tunerkit.db` away to start again from the setup page.
 
 **A film won't play in the browser.** It's probably HEVC or an .mkv/.avi file, which most browsers can't play. Use **Copy link** and open it in VLC, add it to the Plex share, or download it.
 

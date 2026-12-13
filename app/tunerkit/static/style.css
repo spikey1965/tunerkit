@@ -257,3 +257,5 @@ table.bars td{border-bottom:none;padding:5px 10px}
 .bar{height:12px;min-width:2px;border-radius:3px;background:var(--acc)}
 .cols2{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
 @media (max-width:800px){.cols2{grid-template-columns:1fr}}
+.top-end a.ghost-link{color:var(--top-mut);text-decoration:none;margin-right:10px;font-size:.92rem}.top-end a.ghost-link:hover{color:#fff}
+table.kv th{text-align:left;padding:6px 14px 6px 0;font-weight:600;white-space:nowrap}table.kv td{padding:6px 0}

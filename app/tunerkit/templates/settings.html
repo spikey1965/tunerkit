@@ -10,7 +10,7 @@
 <div class="set-text"><label for="f-{{ r.name }}"><b>{{ r.label }}</b></label>
 <div class="small mut">{{ r.help }}</div>
 {% if r.changed %}<div class="small">Changed here. Starting value: <span class="url">{{ r.default or '(empty)' }}</span></div>{% endif %}</div>
-<div class="set-input"><input id="f-{{ r.name }}" name="{{ r.name }}" value="{{ r.value }}"{% if r.unit %} inputmode="decimal" class="num"{% endif %}{% if r.name == 'EPG_DEFAULT_TZ' %} list="tzlist"{% endif %}>{% if r.unit %}<span class="mut small">{{ r.unit }}</span>{% endif %}
+<div class="set-input">{% if r.choices %}<select id="f-{{ r.name }}" name="{{ r.name }}">{% for k, lab in r.choices %}<option value="{{ k }}" {{ 'selected' if r.value == k }}>{{ lab }}</option>{% endfor %}</select>{% else %}<input id="f-{{ r.name }}" name="{{ r.name }}" value="{{ r.value }}"{% if r.unit %} inputmode="decimal" class="num"{% endif %}{% if r.name == 'EPG_DEFAULT_TZ' %} list="tzlist"{% endif %}>{% endif %}{% if r.unit %}<span class="mut small">{{ r.unit }}</span>{% endif %}
 {% if r.changed %}<button form="reset-{{ r.name }}" class="ghost small">Reset</button>{% endif %}</div>
 </div>{% endfor %}
 {% if sec_name == 'Streams' %}<div class="set-row"><div class="set-text"><label for="f-merge"><b>Merge streams with the same channel name</b></label>
@@ -64,16 +64,34 @@ When you create the Plex library, open its Advanced tab before the first scan an
 <button class="primary">Save</button></form>
 {% if alerts.kind != 'off' and alerts.url %}<form method="post" action="/settings/alerts/test" class="inline" style="margin-top:10px"><button>Send a test alert</button></form>{% endif %}</div>
 
-<h2 id="account">Password</h2>
+<h2 id="accounts">Accounts</h2>
 <div class="card">{% if auth_on and user %}
-<form method="post" action="/settings/password" class="row">
-<input type="hidden" name="username" value="{{ user }}" autocomplete="username">
-<label>Current password<input type="password" name="current" required autocomplete="current-password"></label>
-<label>New password<input type="password" name="new" required minlength="10" autocomplete="new-password"></label>
-<label>New password again<input type="password" name="again" required minlength="10" autocomplete="new-password"></label>
-<button class="primary">Change password</button></form>
-<p class="small mut">Signed in as {{ user }}. Changing the password signs every browser out, this one too.</p>
-{% else %}<p class="mut">Login is switched off (TK_AUTH=off), so there's no password.</p>{% endif %}</div>
+<p class="small mut">Admins can change everything. Viewers get the TV Guide, Watch, Films and Series (if you allow it) and their own recordings, for the channels of one server's line-up. Each account can also sign in to Xtream apps such as TiviMate with an app password. Your own password is on <a href="/account">your Account page</a>.</p>
+<table class="tbl"><thead><tr><th>Account</th><th colspan="3">Role · line-up {{ tip('user_lineup') }} · films and series</th><th>Xtream app</th><th></th></tr></thead><tbody>
+{% for u in accounts %}<tr><td><b>{{ u.username }}</b>{% if u.username == user %} <span class="small mut">(you)</span>{% endif %}</td>
+<td colspan="3"><form method="post" action="/settings/users/edit" class="row" style="margin:0">
+<input type="hidden" name="username" value="{{ u.username }}">
+<select name="role" aria-label="Role"><option value="admin" {{ 'selected' if u.role == 'admin' }}>Admin</option><option value="viewer" {{ 'selected' if u.role == 'viewer' }}>Viewer</option></select>
+<select name="profile_id" aria-label="Line-up"><option value="">{{ 'Pick a server' }}</option>{% for p in profiles %}<option value="{{ p.id }}" {{ 'selected' if u.profile_id == p.id }}>{{ p.name }}</option>{% endfor %}</select>
+<label><span><input type="checkbox" name="vod" value="1" {{ 'checked' if u.vod }}> Allowed</span></label>
+<button>Save</button></form></td>
+<td>{{ 'set' if u.has_app else 'not set' }}</td>
+<td style="white-space:nowrap"><details><summary class="small">More</summary>
+<form method="post" action="/settings/users/password" class="row" style="margin:6px 0"><input type="hidden" name="username" value="{{ u.username }}"><input type="password" name="password" minlength="10" placeholder="New password" autocomplete="new-password" aria-label="New password"><button>Set password</button></form>
+<form method="post" action="/settings/users/app-password" class="inline"><input type="hidden" name="username" value="{{ u.username }}"><button>New app password</button></form>
+{% if u.username != user %}<form method="post" action="/settings/users/delete" class="inline" data-confirm="Delete the account {{ u.username }}? Their recordings are kept."><input type="hidden" name="username" value="{{ u.username }}"><button class="danger">Delete</button></form>{% endif %}
+</details></td></tr>{% endfor %}
+</tbody></table>
+{% if new_app %}<p class="ok">New app password for <b>{{ new_app.username }}</b>: <code class="url">{{ new_app.password }}</code> It's shown only now. Use it with the details on the <a href="/account">Account page</a>.</p>{% endif %}
+<h3>Add an account</h3>
+<form method="post" action="/settings/users/add" class="row">
+<label>Username<input name="username" required minlength="3" maxlength="40" pattern="[A-Za-z0-9._@\-]{3,40}" autocomplete="off"></label>
+<label>Password<input type="password" name="password" required minlength="10" autocomplete="new-password"></label>
+<label>Role<select name="role"><option value="viewer">Viewer</option><option value="admin">Admin</option></select></label>
+<label>Line-up<select name="profile_id">{% for p in profiles %}<option value="{{ p.id }}">{{ p.name }}</option>{% else %}<option value="">(add a server first)</option>{% endfor %}</select></label>
+<label><span><input type="checkbox" name="vod" value="1" checked> Films and series</span></label>
+<button class="primary">Add account</button></form>
+{% else %}<p class="mut">Login is switched off (TK_AUTH=off), so there are no accounts.</p>{% endif %}</div>
 
 <h2 id="help">Help</h2>
 <div class="card"><p>Tunerkit shows a one-line intro at the top of each page, tips for what to set up next (💡), and <span class="tip"><span class="tip-btn" aria-hidden="true">i</span></span> bubbles that explain a setting when you tap them. Hidden tips and intros come back with this button.</p>

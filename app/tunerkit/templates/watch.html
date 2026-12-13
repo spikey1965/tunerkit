@@ -12,5 +12,5 @@
 <p id="player-msg" class="small mut">Starting the channel… this can take a few seconds.</p></div>
 {% if shows %}<div class="nownext">{% for s in shows %}<a href="/guide/show?c={{ ch.id }}&s={{ s.start }}" title="Details, or record it"><small>{{ 'On now' if s.start <= now else 'Next' }} · {{ s.start|clock }}–{{ s.stop|clock }}</small><b>{{ s.title }}</b></a>{% endfor %}</div>{% endif %}
 <p class="small mut">Uses one of your provider connections while it plays. Video is passed through as it is, so channels sent as HEVC (H.265) may not play in every browser.
-<a href="/channels/{{ ch.id }}">Channel settings</a></p>
+{% if is_admin %}<a href="/channels/{{ ch.id }}">Channel settings</a>{% endif %}</p>
 {% endblock %}

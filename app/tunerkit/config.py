@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-VERSION = "0.4.4"
+VERSION = "0.5.0"
 
 
 def _flag(name, default):
@@ -35,6 +35,10 @@ VOD_LIBRARY = Path(os.environ["TK_VOD_LIBRARY"]) if os.environ.get("TK_VOD_LIBRA
 DISCOVERY = _flag("TK_DISCOVERY", "off")
 REC_BEFORE = int(os.environ.get("TK_REC_BEFORE", "60"))     # seconds to start early
 REC_AFTER = int(os.environ.get("TK_REC_AFTER", "180"))      # seconds to run over
+# transcoding (servers set to 1080p/720p/480p): the encoder, and how many may run at once (0 = switched off)
+ENCODER = os.environ.get("TK_ENCODER", "cpu").strip().lower()
+MAX_TRANSCODES = int(os.environ.get("TK_MAX_TRANSCODES", "2"))
+VAAPI_DEVICE = os.environ.get("TK_VAAPI_DEVICE", "/dev/dri/renderD128")
 
 
 # ---------------------------------------------------------------- settings editable on the Settings page
@@ -51,6 +55,8 @@ EDITABLE = {
     "REC_BEFORE": ("int", 0, 3600),
     "REC_AFTER": ("int", 0, 7200),
     "TRUSTED_PROXIES": ("list", None, None),
+    "ENCODER": ("choice", ("cpu", "vaapi", "qsv", "nvenc"), None),
+    "MAX_TRANSCODES": ("int", 0, 16),
 }
 ENV_DEFAULTS = {name: globals()[name] for name in EDITABLE}
 
@@ -59,6 +65,10 @@ def parse(name, raw):
     """Turn text from the form into the setting's value, or raise ValueError with a reason a person can act on."""
     kind, lo, hi = EDITABLE[name]
     raw = (raw or "").strip()
+    if kind == "choice":
+        if raw.lower() not in lo:
+            raise ValueError("Pick one of the choices.")
+        return raw.lower()
     if kind == "url":
         raw = raw.rstrip("/")
         if raw and not (raw.startswith(("http://", "https://")) and len(raw) > 8 and " " not in raw):

@@ -703,10 +703,12 @@ def test_audio_languages():
     for line in dump.splitlines() + ["[info] Output #0, mpegts, to 'pipe:1':", "[tcp @ 0x1] [error] Connection refused"]:
         se.feed(line.encode())
     assert se.tracks == tracks and se.last_error() == "[error] Connection refused"
-    args = proxy.upstream_args("http://x/1.ts", {}, False, True, 2)
-    assert args[args.index("-map") + 3] == "0:a:2?" and "aac" in args
-    assert "0:a?" in proxy.upstream_args("http://x/1.ts", {}, False, False, 2)
-    assert "-map" not in proxy.upstream_args("http://x/1.m3u8", {}, True, True, 2)
+    from tunerkit import transcode
+    args = transcode.variant_args("aac", 2)
+    assert args[args.index("-map") + 3] == "0:a:2?" and "aac" in args and args[args.index("-c:v") + 1] == "copy"
+    up = proxy.upstream_args("http://x/1.ts", {}, False)
+    assert "0:a?" in up and "aac" not in up
+    assert "-map" not in proxy.upstream_args("http://x/1.m3u8", {}, True)
     b = proxy.browser_args(3)
     assert "0:a:3?" in b and b[b.index("-c:a") + 1] == "aac"
 
@@ -724,7 +726,8 @@ def test_audio_language_setting(client):
     client.post(f"/profiles/{pid}", data={"name": "P", "kind": "plex", "audio_lang": "xx<script>"})
     with db.conn() as c:
         assert c.execute("SELECT audio_lang FROM profiles WHERE id=?", (pid,)).fetchone()[0] == ""
-    assert proxy.Manager._key(5, False, "deu") == (5, False, "") and proxy.Manager._key(5, True, "deu") == (5, True, "deu")
+    assert proxy.Manager._key(5, "", "deu") == (5, "", "") and proxy.Manager._key(5, "aac", "deu") == (5, "aac", "deu")
+    assert proxy.Manager._key(5, "bogus", "deu") == (5, "", "")
     assert client.get("/watch/999/audio").json() == {"tracks": []}
 
 

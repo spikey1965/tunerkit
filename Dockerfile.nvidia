@@ -1,0 +1,42 @@
+# Tunerkit with NVIDIA (NVENC) transcoding. Same app as the main image; the difference is ffmpeg:
+# Alpine's ffmpeg has no NVENC, so this image is Debian (glibc) with a pinned BtbN static GPL build
+# (NVENC + VAAPI + QSV). Bigger than the main image: use it only if you transcode on an NVIDIA card.
+# Run with the NVIDIA container runtime (compose: deploy.resources.reservations.devices, or --gpus all)
+# and NVIDIA_DRIVER_CAPABILITIES=compute,video,utility.
+FROM python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b
+
+ARG FFMPEG_URL=https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-12-12-49/ffmpeg-n8.1.4-18-g22b33bc196-linux64-gpl-8.1.tar.xz
+ADD --checksum=sha256:8bc027d5bb5730fbf28848963c1f77eb86545184ae8f696d4ad08fef95490e75 ${FFMPEG_URL} /tmp/ffmpeg.tar.xz
+
+RUN apt-get update && apt-get install -y --no-install-recommends xz-utils tzdata \
+    && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp --wildcards '*/bin/ffmpeg' \
+    && mv /tmp/ffmpeg-*/bin/ffmpeg /usr/local/bin/ffmpeg && chmod 755 /usr/local/bin/ffmpeg \
+    && rm -rf /tmp/ffmpeg* && apt-get purge -y xz-utils && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* \
+    && printf '#!/bin/sh\n# su-exec USER:GROUP cmd... (the main image is Alpine and has the real one)\nu="${1%%%%:*}"; g="${1#*:}"; shift\nexec setpriv --reuid="$u" --regid="$g" --clear-groups "$@"\n' > /usr/local/bin/su-exec \
+    && chmod 755 /usr/local/bin/su-exec
+
+COPY requirements.lock /tmp/requirements.txt
+RUN pip install --no-cache-dir --root-user-action=ignore --disable-pip-version-check -r /tmp/requirements.txt \
+    && rm /tmp/requirements.txt
+
+COPY app/ /app/
+RUN chmod -R a+rX,go-w /app
+COPY --chmod=755 entrypoint.sh /entrypoint.sh
+
+ENV TK_DATA=/config \
+    TK_LISTEN=0.0.0.0 \
+    TK_PORT=8795 \
+    TK_ENCODER=nvenc \
+    NVIDIA_DRIVER_CAPABILITIES=compute,video,utility \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PUID=1000 \
+    PGID=1000
+
+EXPOSE 8795
+VOLUME ["/config"]
+
+HEALTHCHECK --interval=60s --timeout=10s --start-period=20s --retries=3 \
+  CMD python3 -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('TK_PORT','8795'), timeout=5)" || exit 1
+
+ENTRYPOINT ["/entrypoint.sh"]

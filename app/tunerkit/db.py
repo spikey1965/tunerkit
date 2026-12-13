@@ -322,6 +322,9 @@ def init():
         if "audio_lang" not in cols:                     # preferred audio language (0.4.12)
             c.execute("ALTER TABLE profiles ADD COLUMN audio_lang TEXT NOT NULL DEFAULT ''")
             c.commit()
+        if "transcode" not in cols:                      # '' or a transcode.PRESETS name (0.5.0)
+            c.execute("ALTER TABLE profiles ADD COLUMN transcode TEXT NOT NULL DEFAULT ''")
+            c.commit()
         if "audio_langs" not in {r[1] for r in c.execute("PRAGMA table_info(streams)")}:
             c.execute("ALTER TABLE streams ADD COLUMN audio_langs TEXT NOT NULL DEFAULT ''")   # learnt from ffmpeg
             c.commit()
@@ -330,6 +333,18 @@ def init():
             c.execute("ALTER TABLE sources ADD COLUMN keep_groups TEXT NOT NULL DEFAULT ''")
             c.execute("ALTER TABLE sources ADD COLUMN skip_groups TEXT NOT NULL DEFAULT ''")
             c.commit()
+        ucols = {r[1] for r in c.execute("PRAGMA table_info(users)")}
+        if "role" not in ucols:                          # more than one account (0.5.0)
+            c.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'")       # admin | viewer
+            c.execute("ALTER TABLE users ADD COLUMN profile_id INTEGER")                       # their line-up (a server)
+            c.execute("ALTER TABLE users ADD COLUMN vod INTEGER NOT NULL DEFAULT 1")           # films and series allowed
+            c.execute("ALTER TABLE users ADD COLUMN app_hash TEXT NOT NULL DEFAULT ''")        # Xtream app password, sha256
+            c.execute("ALTER TABLE users ADD COLUMN created INTEGER NOT NULL DEFAULT 0")
+            c.commit()
+        for table in ("recordings", "record_rules"):     # who booked it (0.5.0); NULL = from before accounts
+            if "owner" not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN owner TEXT")
+                c.commit()
         for table in ("vod_titles", "vod_episodes"):     # file sizes, for the Plex share (0.4.4)
             if "size" not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
                 c.execute(f"ALTER TABLE {table} ADD COLUMN size INTEGER")

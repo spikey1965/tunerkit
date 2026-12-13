@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 (beta)
+- Accounts (Settings → Accounts). Add people as an admin or a viewer. A viewer sees only the TV Guide, Watch, their own recordings and, if allowed, Films and Series, for the channels of one server's list; everything else is refused. Each account has an Account page for its password.
+- Xtream Codes login for apps like TiviMate and IPTV Smarters. Each account makes an app password on its Account page (shown once, separate from the web password). The app gets that account's channels with groups, logos, numbers and the TV guide. Wrong app passwords count towards the same sign-in lockout as the web page, and app passwords are masked in logs. Films and series over Xtream aren't in this version.
+- One provider connection per channel. Before, Plex (with AAC sound) and Jellyfin on the same channel used two of your provider's connections. Now the channel is fetched once and each server's version is made from that copy.
+- Transcoding. A server can be set to 1080p, 720p or 480p (server page → Picture): the picture is re-encoded to H.264 and the sound to AAC stereo. Viewers of the same channel at the same size share one transcode. Settings → Transcoding sets how many may run at once (default 2, 0 = off) and what does the work: the CPU, Intel/AMD graphics (VAAPI), Intel Quick Sync, or NVIDIA (NVENC). If a channel moves to a backup stream, its transcodes restart on it and viewers stay connected.
+- New image for NVIDIA cards: `ghcr.io/spikey1965/tunerkit:latest-nvidia` (x86-64). The normal image is unchanged in size.
+
 ## 0.4.4 (beta)
 - Stats page: hours and data for each channel, who watched (each server, the browser, recordings), data per day, and the streams that keep failing. Today, 7, 30 or 90 days; history is kept for 90 days.
 - Alerts to Gotify, ntfy or any webhook (Settings → Alerts, with a test button). You hear about a failed recording, a source or guide that stopped refreshing, an IPTV account that is about to run out or has run out, and a recordings disk under 10 GB free. Each alert is sent once, not on every retry.

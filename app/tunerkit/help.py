@@ -33,12 +33,17 @@ TIPS = {
     "tuner_count": "How many channels Plex thinks it can record or watch at once. Set it to your provider's connection count.",
     "numbering": "Use your channel numbers, or count up from the start number in the order the channels are listed.",
     "dummy_epg": "Channels with no listings get a placeholder guide (\"BBC One\" all day). Plex hides channels that have no guide at all.",
+    "transcode": "Re-encode the picture to H.264 at most this tall, for weak players or slow links (sound becomes AAC stereo too). "
+                 "Heavy on the CPU: the Transcoding settings say how many may run at once and what does the work. "
+                 "Servers on the same channel still share one provider connection.",
     "audio_aac": "Plex in a browser can't play some TV sound (AC3, MP2) and drops the channel. This converts it to AAC stereo. Leave it on for Plex.",
     "audio_lang": "With Plex-friendly audio Plex gets one sound track. Where a channel has several languages, this one plays "
                   "(from the second time the channel is tuned).",
     "in_guide": "Adds a tab for this server's channels to Tunerkit's TV Guide.",
     "all_groups": "On: this server gets every switched-on channel. Off: only the groups you tick, so the kids' Jellyfin can have just the kids' channels.",
     "new_addresses": "If an address leaks, this makes new ones and the old ones stop working. You'll need to put the new ones into your media server.",
+    "user_lineup": "The server whose channel list this account sees: in the TV Guide and Watch for a viewer, and in Xtream apps for everyone. Hidden channels and group choices on that server's page apply.",
+    "xtream_app": "For TiviMate, IPTV Smarters and other Xtream apps. Use the app password, not your Tunerkit password: apps keep it in their settings and put it in stream addresses. Make a new one if a device is lost.",
     "keep_groups": "Only channels in these groups are loaded from this source. Comma separated, * matches anything, capitals don't matter: 'UK*, Sports*'. Empty = every group. Films and series aren't affected.",
     "skip_groups": "Channels in these groups are left out: '*XXX*, *PPV*, Radio'. If a change would take every stream away from a switched-on channel, Tunerkit asks first (tick Save anyway).",
     "stats_hours": "Hours each channel was streamed from your provider. Several people watching the same channel at once count once; recordings count too.",
@@ -64,7 +69,8 @@ INTROS = [
     ("/epg", "TV guide data (XMLTV). Tunerkit matches it to your channels so the guide shows what's on."),
     ("/profiles/", "This server's addresses and settings. Each server can have its own channels."),
     ("/profiles", "Your media servers and players. Each gets its own private addresses and choice of channels."),
-    ("/settings", "How Tunerkit works: addresses, stream timings, the guide, recordings, films, passwords and backups."),
+    ("/settings", "How Tunerkit works: addresses, stream timings, the guide, recordings, films, accounts and backups."),
+    ("/account", "Your password, and the details for Xtream apps such as TiviMate."),
     ("/recordings", "Recordings you've booked or made. Book one from the TV Guide by clicking a show."),
     ("/guide/search", "Search the guide for a show, film or match, and record it."),
     ("/guide", "What's on, on your switched-on channels. Click a show that's on to watch it, or a later one to record it."),

@@ -21,7 +21,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import audio, auth, catalog, discovery, config, db, downloads, guides, help as helptext, lineups, mediaservers, notify, suggestions, outputs, recorder, tvguide, vod
+from . import audio, auth, catalog, discovery, config, db, downloads, guides, help as helptext, lineups, mediaservers, notify, suggestions, outputs, recorder, transcode, tvguide, vod, xtream_out
 from .parsers import xtream
 from .proxy import NoStream, manager
 from .redact import redact
@@ -46,6 +46,46 @@ class _CutReads(logging.Filter):
 
 
 logging.getLogger("uvicorn.error").addFilter(_CutReads())
+
+
+class _HideAppPasswords(logging.Filter):
+    """Xtream apps put the app password in the address (/live/<user>/<password>/12.ts, ?password=...).
+    Mask it in every log line and traceback, in case a log is pasted into a bug report."""
+    PATH = re.compile(r"(/(?:live|movie|series|timeshift)/[^/\s]+/)[^/\s]+(/)")
+    QUERY = re.compile(r"(?i)(\bpassword=)[^&\s'\"]+")
+
+    def mask(self, text):
+        return self.QUERY.sub(r"\1***", self.PATH.sub(r"\1***\2", text))
+
+    def filter(self, record):
+        try:
+            msg = record.getMessage()
+        except Exception:
+            return True
+        clean = self.mask(msg)
+        if clean != msg:
+            record.msg, record.args = clean, None
+        if record.exc_info and not record.exc_text:
+            record.exc_text = self.mask(logging.Formatter().formatException(record.exc_info))
+        elif record.exc_text:
+            record.exc_text = self.mask(record.exc_text)
+        return True
+
+
+def _mask_all_logs():
+    """Logger filters don't reach child loggers (tunerkit.proxy...), so put the mask on every handler too."""
+    f = _HideAppPasswords()
+    for name in ("", "uvicorn", "uvicorn.error", "uvicorn.access", "tunerkit"):
+        lg = logging.getLogger(name)
+        lg.addFilter(f)
+        for h in lg.handlers:
+            if not any(isinstance(x, _HideAppPasswords) for x in h.filters):
+                h.addFilter(f)
+    if logging.lastResort is not None and not any(isinstance(x, _HideAppPasswords) for x in logging.lastResort.filters):
+        logging.lastResort.addFilter(f)
+
+
+_mask_all_logs()
 HERE = Path(__file__).parent
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals["version"] = config.VERSION
@@ -190,6 +230,7 @@ async def scheduler():
 
 @asynccontextmanager
 async def lifespan(app):
+    _mask_all_logs()                     # uvicorn sets its handlers up after import
     db.init()
     db.load_config()
     await manager.start()
@@ -209,7 +250,25 @@ app = FastAPI(title="Tunerkit", lifespan=lifespan, docs_url=None, redoc_url=None
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 OPEN = ("/o/", "/s/", "/hdhr/", "/static/", "/l/", "/v/", "/vfs/")
-OPEN_EXACT = ("/login", "/setup", "/health")
+OPEN_EXACT = ("/login", "/setup", "/health", "/player_api.php", "/get.php", "/xmltv.php", "/panel_api.php")
+XTREAM_STREAM = re.compile(r"^/live/[^/]+/[^/]+/\d+(\.ts)?$")   # Xtream apps: app password in the path
+
+
+# Viewer accounts: everything is refused except these (deny by default, so a new admin page is safe without changes).
+VIEWER_GET = (re.compile(r"^/guide(/show|/search)?$"), re.compile(r"^/watch(/\d+(/audio|/live\.mp4)?)?$"),
+              re.compile(r"^/recordings$"), re.compile(r"^/account$"))
+VIEWER_POST = (re.compile(r"^/guide/fav$"), re.compile(r"^/recordings/add$"), re.compile(r"^/recordings/\d+/(cancel|delete)$"),
+               re.compile(r"^/recordings/rules/\d+/delete$"), re.compile(r"^/logout$"),
+               re.compile(r"^/account/(password|app-password)$"))
+VIEWER_VOD = (re.compile(r"^/(films|series)(/\d+)?$"), re.compile(r"^/vod/play/[a-z]+/\d+$"),
+              re.compile(r"^/vod/stream/[a-z]+/\d+$"))
+
+
+def viewer_allowed(method, path, acct):
+    rules = VIEWER_POST if method == "POST" else VIEWER_GET + (VIEWER_VOD if acct.get("vod") else ())
+    if method not in ("GET", "HEAD", "POST"):
+        return False
+    return any(r.match(path) for r in rules)
 
 
 @app.middleware("http")
@@ -220,15 +279,23 @@ async def guard(request: Request, call_next):
         if origin and origin != "null" and urlparse(origin).netloc != request.headers.get("host"):
             return PlainTextResponse("Cross-site request refused", status_code=403)
     request.state.user = None
-    if config.AUTH and not path.startswith(OPEN) and path not in OPEN_EXACT:
+    request.state.account = None
+    if config.AUTH and not path.startswith(OPEN) and path not in OPEN_EXACT and not XTREAM_STREAM.match(path):
         if not await asyncio.to_thread(auth.has_user):
             return RedirectResponse("/setup", status_code=303)
-        user = await asyncio.to_thread(auth.session_user, request.cookies.get(auth.COOKIE))
-        if not user:
+        acct = await asyncio.to_thread(auth.session_user, request.cookies.get(auth.COOKIE))
+        if not acct:
             if path.startswith("/api/"):
                 return JSONResponse({"error": "login needed"}, status_code=401)
             return RedirectResponse("/login?next=" + quote(path), status_code=303)
-        request.state.user = user
+        request.state.user = acct["username"]
+        request.state.account = acct
+        if acct["role"] != "admin" and not viewer_allowed(request.method, path, acct):
+            if request.method == "GET" and path == "/":
+                return RedirectResponse("/guide", status_code=303)
+            if path.startswith("/api/"):
+                return JSONResponse({"error": "not allowed"}, status_code=403)
+            return PlainTextResponse("Your account can't open this page. Ask an admin.", status_code=403)
     resp = await call_next(request)
     if not path.startswith(("/s/",)):
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -255,11 +322,13 @@ def _vod_menu():
 
 
 def page(request, name, **ctx):
+    acct = getattr(request.state, "account", None)
+    ctx.update(account=acct, is_admin=not acct or acct["role"] == "admin")
     ctx.update(request=request, user=request.state.user, auth_on=config.AUTH, flash=request.query_params.get("msg"),
                watching=sum(1 for s in manager.info() if s["viewers"]) + len(vod.usage.info()), vod_menu=_vod_menu())
     if request.state.user or not config.AUTH:
         path = request.url.path
-        ctx.setdefault("page_tips", suggestions.for_page(path) if path != "/" else [])
+        ctx.setdefault("page_tips", suggestions.for_page(path) if path != "/" and ctx["is_admin"] else [])
         ctx.setdefault("page_intro", helptext.intro(path) if db.get_setting("intros", "on") != "off" else "")
     return templates.TemplateResponse(request, name, ctx)
 
@@ -507,22 +576,43 @@ SETTING_INFO = [
     ("TV guide", "EPG_DAYS", "Days of guide to keep and send", "How far ahead the guide goes, 1 to 14 days.", "days"),
     ("TV guide", "EPG_DEFAULT_TZ", "Time zone for guide data without one",
      "Used only for guide files whose times have no time zone. Like Europe/London, America/Toronto or UTC.", ""),
+    ("Transcoding", "MAX_TRANSCODES", "Transcodes at once",
+     "Servers set to 1080p, 720p or 480p have their channels re-encoded. Each channel at each quality counts once, "
+     "however many watch it. Re-encoding on the CPU is heavy: start with 1 or 2. 0 switches transcoding off.", ""),
+    ("Transcoding", "ENCODER", "Encoder",
+     "What does the re-encoding. A graphics chip needs passing in to the container (see the README).", ""),
     ("Recordings", "REC_BEFORE", "Start recordings early", "Recordings start this long before the guide's start time.", "seconds"),
     ("Recordings", "REC_AFTER", "Keep recording after the end",
      "Recordings run this long past the guide's end time, for programmes that overrun.", "seconds"),
 ]
 
 
+def _encoder_note(k):
+    if k == "cpu":
+        return ""
+    if k not in transcode.found():
+        return " (not in this ffmpeg)"
+    if k == config.ENCODER:                       # only the chosen one is tried (it takes a second or two)
+        ok, why = transcode.works(k)
+        return " (working)" if ok else f" (not working here, using the CPU: {why})"
+    return ""
+
+
 @app.get("/settings", response_class=HTMLResponse)
-def settings_page(request: Request, err: str = "", bad: str = ""):
+def settings_page(request: Request, err: str = "", bad: str = "", new_app=None):
+    if not isinstance(new_app, dict):
+        new_app = None                         # only set when this page is drawn straight from a POST, never from the URL
     with db.conn() as c:
+        profiles = c.execute("SELECT id, name FROM profiles ORDER BY id").fetchall()
         saved = {r["key"][4:]: r["value"] for r in c.execute("SELECT key, value FROM settings WHERE key LIKE 'cfg.%'")}
         merge = catalog.db_setting(c, "auto_merge", "1") == "1"
         vod_on = vod.enabled(c)
         vod_counts = dict(c.execute("SELECT kind, COUNT(*) FROM vod_titles GROUP BY kind").fetchall())
         vod_lib = c.execute("SELECT COUNT(*) FROM vod_titles WHERE in_library=1").fetchone()[0]
     rows = [dict(section=sec, name=n, label=lab, help=h, unit=u, value=config.show(n),
-                 default=config.show(n, config.ENV_DEFAULTS[n]), changed=n in saved) for sec, n, lab, h, u in SETTING_INFO]
+                 default=config.show(n, config.ENV_DEFAULTS[n]), changed=n in saved,
+                 choices=[(k, transcode.ENCODER_NAMES[k] + _encoder_note(k)) for k in transcode.ENCODERS]
+                 if n == "ENCODER" else None) for sec, n, lab, h, u in SETTING_INFO]
     bdir = config.DATA / "backups"
     backups = sorted(bdir.glob("tunerkit-*.db"), reverse=True) if bdir.is_dir() else []
     backups = [dict(name=b.name, size=b.stat().st_size, when=int(b.stat().st_mtime)) for b in backups]
@@ -545,7 +635,112 @@ def settings_page(request: Request, err: str = "", bad: str = ""):
                 plex_url=vod.plex_settings()[0], plex_token_set=bool(vod.plex_settings()[1]), plex_path=vod.plex_settings()[2],
                 plex_last=_plex_state["last"],
                 share_url=f"{base_url(request)}/vfs/{vod.token()}/" if vod.share_on() else "", backups=backups, fixed=fixed, bad=bad,
-                username=getattr(request.state, "user", None), alerts=notify.settings())
+                username=getattr(request.state, "user", None), alerts=notify.settings(),
+                accounts=auth.users() if config.AUTH else [], profiles=profiles, new_app=new_app)
+
+
+# ---------------------------------------------------------------- accounts (admins manage; everyone has /account)
+
+def _profile_or_none(v):
+    try:
+        pid = int(v)
+    except (TypeError, ValueError):
+        return None
+    with db.conn() as c:
+        return pid if c.execute("SELECT 1 FROM profiles WHERE id=?", (pid,)).fetchone() else None
+
+
+@app.post("/settings/users/add")
+def users_add(username: str = Form(...), password: str = Form(...), role: str = Form("viewer"), profile_id: str = Form(""),
+              vod_ok: str = Form("", alias="vod")):
+    pid = _profile_or_none(profile_id)
+    if role == "viewer" and not pid:
+        return back("/settings#accounts", "Pick the server whose line-up this viewer gets (add a server first).")
+    try:
+        auth.add_user(username.strip(), password, role, pid, bool(vod_ok))
+    except ValueError as e:
+        return back("/settings#accounts", str(e))
+    return back("/settings#accounts", f"Account {username.strip()} added.")
+
+
+@app.post("/settings/users/edit")
+def users_edit(username: str = Form(...), role: str = Form(...), profile_id: str = Form(""), vod_ok: str = Form("", alias="vod")):
+    pid = _profile_or_none(profile_id)
+    if role == "viewer" and not pid:
+        return back("/settings#accounts", "A viewer needs a line-up: pick a server.")
+    try:
+        auth.update_user(username, role, pid, bool(vod_ok))
+    except ValueError as e:
+        return back("/settings#accounts", str(e))
+    return back("/settings#accounts", f"Saved {username}.")
+
+
+@app.post("/settings/users/password")
+def users_password(request: Request, username: str = Form(...), password: str = Form(...)):
+    if len(password) < 10:
+        return back("/settings#accounts", "Use 10 or more characters.")
+    if not auth.user(username):
+        raise HTTPException(404, "no such account")
+    auth.set_password(username, password)
+    if username == _user(request):
+        r = back("/login", "Password changed. Sign in with the new one.")
+        r.delete_cookie(auth.COOKIE)
+        return r
+    return back("/settings#accounts", f"New password set for {username}. They've been signed out.")
+
+
+@app.post("/settings/users/app-password")
+def users_app_password(request: Request, username: str = Form(...)):
+    try:
+        pw = auth.new_app_password(username)
+    except ValueError:
+        raise HTTPException(404, "no such account")
+    return settings_page(request, new_app={"username": username, "password": pw})
+
+
+@app.post("/settings/users/delete")
+def users_delete(request: Request, username: str = Form(...)):
+    if username == _user(request):
+        return back("/settings#accounts", "You can't delete the account you're signed in with.")
+    try:
+        auth.delete_user(username)
+    except ValueError as e:
+        return back("/settings#accounts", str(e))
+    return back("/settings#accounts", f"Account {username} deleted.")
+
+
+def _account_page(request, new_app=None):
+    acct = getattr(request.state, "account", None)
+    lineup = None
+    if acct and acct["profile_id"]:
+        with db.conn() as c:
+            r = c.execute("SELECT name FROM profiles WHERE id=?", (acct["profile_id"],)).fetchone()
+            lineup = r["name"] if r else None
+    me = auth.user(_user(request)) if acct else None
+    return page(request, "account.html", acct=acct, me=me, lineup=lineup, server=base_url(request), new_app=new_app)
+
+
+@app.get("/account", response_class=HTMLResponse)
+def account_page(request: Request):
+    if not config.AUTH:
+        return back("/settings", "Login is switched off (TK_AUTH=off), so there are no accounts.")
+    return _account_page(request)
+
+
+@app.post("/account/password")
+def account_password(request: Request, current: str = Form(...), new: str = Form(...), again: str = Form(...)):
+    return _change_password(request, current, new, again, "/account")
+
+
+@app.post("/account/app-password")
+def account_app_password(request: Request, clear: str = Form("")):
+    user = _user(request)
+    if not user:
+        return back("/login")
+    if clear:
+        auth.clear_app_password(user)
+        return back("/account", "App password removed: Xtream apps can't sign in with this account now.")
+    return _account_page(request, new_app=auth.new_app_password(user))
 
 
 @app.post("/settings/alerts")
@@ -634,19 +829,23 @@ def settings_reset(name: str = Form(...)):
 
 @app.post("/settings/password")
 def settings_password(request: Request, current: str = Form(...), new: str = Form(...), again: str = Form(...)):
+    return _change_password(request, current, new, again, "/account")
+
+
+def _change_password(request, current, new, again, back_to):
     if not config.AUTH:
-        return back("/settings#account", "Login is switched off, so there's no password to change.")
+        return back(back_to, "Login is switched off, so there's no password to change.")
     user = getattr(request.state, "user", None)
     if not user:
         return back("/login")
     try:
         auth.check(user, current, auth.client_ip(request))
     except ValueError as e:
-        return back("/settings#account", str(e).replace("username or ", ""))
+        return back(back_to, str(e).replace("username or ", ""))
     if len(new) < 10:
-        return back("/settings#account", "Use 10 or more characters for the new password.")
+        return back(back_to, "Use 10 or more characters for the new password.")
     if new != again:
-        return back("/settings#account", "The two new passwords don't match.")
+        return back(back_to, "The two new passwords don't match.")
     auth.set_password(user, new)          # signs every browser out, this one too
     r = back("/login", "Password changed. Sign in with the new one.")
     r.delete_cookie(auth.COOKIE)
@@ -1936,13 +2135,14 @@ async def profile_save(request: Request, pid: int):
         p = _profile(c, pid)
         kind = form.get("kind") if form.get("kind") in ("generic", "jellyfin", "emby", "plex") else p["kind"]
         c.execute("""UPDATE profiles SET name=?, kind=?, numbering=?, start_number=?, tuner_count=?, dummy_epg=?, all_groups=?,
-                     audio_aac=?, audio_lang=?, in_guide=? WHERE id=?""",
+                     audio_aac=?, audio_lang=?, in_guide=?, transcode=? WHERE id=?""",
                   ((form.get("name") or "").strip() or p["name"], kind,
                    "sequential" if form.get("numbering") == "sequential" else "channel",
                    _int(form.get("start_number"), 1, 1, 10**6), _int(form.get("tuner_count"), 2, 1, 32),
                    1 if form.get("dummy_epg") else 0, 1 if form.get("all_groups") else 0,
                    1 if form.get("audio_aac") else 0, form.get("audio_lang") if form.get("audio_lang") in audio.NAMES else "",
-                   1 if form.get("in_guide") else 0, pid))
+                   1 if form.get("in_guide") else 0,
+                   form.get("transcode") if form.get("transcode") in transcode.PRESETS else "", pid))
         if form.get("groups_sent"):
             c.execute("DELETE FROM profile_groups WHERE profile_id=?", (pid,))
             c.executemany("INSERT OR IGNORE INTO profile_groups(profile_id, group_title) VALUES(?,?)",
@@ -2016,6 +2216,37 @@ def _user(request):
     return request.state.user or ""
 
 
+def _viewer(request):
+    """The signed-in viewer account, or None for an admin (or when login is switched off)."""
+    a = getattr(request.state, "account", None)
+    return a if a and a["role"] != "admin" else None
+
+
+def _viewer_profile(c, acct):
+    return c.execute("SELECT * FROM profiles WHERE id=?", (acct["profile_id"],)).fetchone() if acct["profile_id"] else None
+
+
+def _scope(c, request):
+    """Channel ids a viewer may see (their line-up), or None when everything is allowed."""
+    v = _viewer(request)
+    if not v:
+        return None
+    p = _viewer_profile(c, v)
+    return {ch["id"] for ch in outputs.channels_for(c, p)} if p else set()
+
+
+def _in_scope(c, request, cid):
+    sc = _scope(c, request)
+    if sc is not None and cid not in sc:
+        raise HTTPException(404, "no such channel")
+
+
+def _own_or_admin(request, owner):
+    v = _viewer(request)
+    if v and owner != v["username"]:
+        raise HTTPException(404, "not found")
+
+
 def _back_to(v, default="/guide"):
     return _safe_next(v) if v else default
 
@@ -2026,11 +2257,17 @@ def guide_page(request: Request, tab: str = "", t: int = 0, g: str = ""):
     start, end = tvguide.window(t, now)
     user = _user(request)
     with db.conn() as c:
-        tabs = tvguide.lineups(c)
+        v = _viewer(request)
+        if v:                                    # a viewer sees their own line-up only
+            vp = _viewer_profile(c, v)
+            tabs = [{"id": vp["id"], "name": vp["name"], "count": len(outputs.channels_for(c, vp)), "profile": vp}] if vp else []
+        else:
+            tabs = tvguide.lineups(c)
+        sc = _scope(c, request)
         favs = tvguide.favourite_ids(c, user)
         groups = []
         if tab == "fav":
-            chans, cur = tvguide.favourite_channels(c, user), "fav"
+            chans, cur = [ch for ch in tvguide.favourite_channels(c, user) if sc is None or ch["id"] in sc], "fav"
         else:
             sel = next((x for x in tabs if str(x["id"]) == tab), tabs[0] if tabs else None)
             chans, cur = (outputs.channels_for(c, sel["profile"]) if sel else []), (str(sel["id"]) if sel else "")
@@ -2053,6 +2290,7 @@ def guide_fav(request: Request, channel_id: int = Form(...), back_to: str = Form
     with db.conn() as c:
         if not c.execute("SELECT 1 FROM channels WHERE id=?", (channel_id,)).fetchone():
             raise HTTPException(404, "no such channel")
+        _in_scope(c, request, channel_id)
         tvguide.toggle_favourite(c, _user(request), channel_id)
     return RedirectResponse(_back_to(back_to), status_code=303)
 
@@ -2062,6 +2300,7 @@ def guide_show(request: Request, c: int = 0, s: int = 0):
     cid = c
     now = int(time.time())
     with db.conn() as conn:
+        _in_scope(conn, request, cid)
         ch, p = tvguide.programme(conn, cid, s)
         if not ch or not p:
             raise HTTPException(404, "that programme is no longer in the guide")
@@ -2081,25 +2320,31 @@ def guide_search(request: Request, q: str = ""):
     if len(q.strip()) >= 2:
         with db.conn() as c:
             rows = tvguide.search(c, q)
+            sc = _scope(c, request)
+            if sc is not None:
+                rows = [r for r in rows if r["channel_id"] in sc]
     return page(request, "search.html", q=q, rows=rows, now=int(time.time()))
 
 
 @app.post("/recordings/add")
-def recording_add(channel_id: int = Form(...), start: int = Form(...), series: str = Form(""), back_to: str = Form("")):
+def recording_add(request: Request, channel_id: int = Form(...), start: int = Form(...), series: str = Form(""),
+                  back_to: str = Form("")):
     if not recorder.enabled():
         return back(_back_to(back_to), "Recording is switched off: no recordings folder is set up (TK_RECORDINGS).")
+    owner = _user(request) or None
     with db.conn() as c:
+        _in_scope(c, request, channel_id)
         ch, p = tvguide.programme(c, channel_id, start)
         if not ch or not p:
             raise HTTPException(404, "that programme is no longer in the guide")
         if p["stop"] <= int(time.time()):
             return back(_back_to(back_to), "That programme has already finished.")
         if series:
-            _, n = tvguide.add_rule(c, ch, p["title"])
-            booked = tvguide.schedule(c, ch, p)
+            _, n = tvguide.add_rule(c, ch, p["title"], owner)
+            booked = tvguide.schedule(c, ch, p, owner=owner)
             msg = f"Recording every '{p['title']}' on {ch['name']}: {n + (1 if booked else 0)} booked so far."
         else:
-            msg = "Booked." if tvguide.schedule(c, ch, p) else "That one is already booked."
+            msg = "Booked." if tvguide.schedule(c, ch, p, owner=owner) else "That one is already booked."
         clash = tvguide.clashes(c)
         mine = [v for rid, v in clash.items()
                 if c.execute("SELECT 1 FROM recordings WHERE id=? AND channel_id=? AND (start=? OR rule_id IS NOT NULL)",
@@ -2147,13 +2392,15 @@ def stats_page(request: Request, days: int = 7):
 
 @app.get("/recordings", response_class=HTMLResponse)
 def recordings_page(request: Request):
+    v = _viewer(request)
+    mine, args = ("owner=?", (v["username"],)) if v else ("1=1", ())
     with db.conn() as c:
-        recs = c.execute("""SELECT * FROM recordings ORDER BY CASE status WHEN 'recording' THEN 0 WHEN 'scheduled' THEN 1
+        recs = c.execute(f"""SELECT * FROM recordings WHERE {mine} ORDER BY CASE status WHEN 'recording' THEN 0 WHEN 'scheduled' THEN 1
                             ELSE 2 END, CASE WHEN status IN ('recording','scheduled') THEN start ELSE -start END
-                            LIMIT 500""").fetchall()
-        rules = c.execute("""SELECT r.*, ch.name AS channel_name FROM record_rules r JOIN channels ch ON ch.id=r.channel_id
-                             ORDER BY r.title""").fetchall()
-        dls = _download_rows(c)
+                            LIMIT 500""", args).fetchall()
+        rules = c.execute(f"""SELECT r.*, ch.name AS channel_name FROM record_rules r JOIN channels ch ON ch.id=r.channel_id
+                              WHERE {mine.replace('owner', 'r.owner')} ORDER BY r.title""", args).fetchall()
+        dls = [] if v else _download_rows(c)
         clash = tvguide.clashes(c)
     return page(request, "recordings.html", recs=recs, rules=rules, now=int(time.time()), rec_on=recorder.enabled(),
                 folder=str(config.RECORDINGS or ""), dls=dls, clash=clash)
@@ -2219,19 +2466,22 @@ def downloads_clear():
 
 
 @app.post("/recordings/{rid}/cancel")
-def recording_cancel(rid: int):
+def recording_cancel(request: Request, rid: int):
     with db.conn() as c:
+        r = c.execute("SELECT owner FROM recordings WHERE id=?", (rid,)).fetchone()
+        _own_or_admin(request, r["owner"] if r else None)
         if not recorder.cancel(c, rid):
             raise HTTPException(404, "no such recording")
     return back("/recordings", "Stopped.")
 
 
 @app.post("/recordings/{rid}/delete")
-def recording_delete(rid: int, delete_file: str = Form("")):
+def recording_delete(request: Request, rid: int, delete_file: str = Form("")):
     with db.conn() as c:
         r = c.execute("SELECT * FROM recordings WHERE id=?", (rid,)).fetchone()
         if not r:
             raise HTTPException(404, "no such recording")
+        _own_or_admin(request, r["owner"])
         recorder.cancel(c, rid)
         c.execute("DELETE FROM recordings WHERE id=?", (rid,))
     msg = "Removed from the list."
@@ -2244,8 +2494,10 @@ def recording_delete(rid: int, delete_file: str = Form("")):
 
 
 @app.post("/recordings/rules/{rule_id}/delete")
-def rule_delete(rule_id: int):
+def rule_delete(request: Request, rule_id: int):
     with db.conn() as c:
+        r = c.execute("SELECT owner FROM record_rules WHERE id=?", (rule_id,)).fetchone()
+        _own_or_admin(request, r["owner"] if r else None)
         c.execute("DELETE FROM recordings WHERE rule_id=? AND status='scheduled'", (rule_id,))
         c.execute("DELETE FROM record_rules WHERE id=?", (rule_id,))
     return back("/recordings", "Series recording removed (recordings already made are kept).")
@@ -2361,6 +2613,12 @@ def _visible(token, cid):
         return p if c.execute(q, {"c": cid, "p": p["id"]}).fetchone() else None
 
 
+def _variant(p):
+    """(variant, language) a server gets: its transcode quality, else AAC audio if ticked, else the stream as it is."""
+    v = p["transcode"] if p["transcode"] in transcode.PRESETS else ("aac" if p["audio_aac"] else "")
+    return v, (p["audio_lang"] if v else "")
+
+
 @app.get("/s/{token}/{cid:int}.ts")
 @app.get("/s/{token}/{cid:int}")
 async def out_stream(request: Request, token: str, cid: int):
@@ -2369,17 +2627,127 @@ async def out_stream(request: Request, token: str, cid: int):
         raise HTTPException(404, "unknown channel")
     label = f"{p['name']} · {auth.client_ip(request) or 'viewer'}"
     try:
-        s, q = await manager.join(cid, label, audio_aac=bool(p["audio_aac"]), lang=p["audio_lang"])
+        s, q = await manager.join(cid, label, *_variant(p))
     except NoStream as e:
         return PlainTextResponse(f"Channel unavailable: {e}", status_code=503)
     return StreamingResponse(manager.feed(s, q), media_type="video/mp2t",
                              headers={"Cache-Control": "no-store"})
 
 
+# ---------------------------------------------------------------- Xtream Codes output (TiviMate, IPTV Smarters...)
+
+def _xt_account(request, user, password):
+    """The account for an Xtream sign-in plus its line-up, or (None, None). With login switched off (TK_AUTH=off)
+    any name works and gets the first server's line-up."""
+    if not config.AUTH:
+        acct = {"username": user or "tunerkit", "role": "admin", "profile_id": None, "vod": 1}
+    else:
+        try:
+            acct = auth.check_app(user or "", password or "", auth.client_ip(request))
+        except ValueError:
+            return None, None
+    with db.conn() as c:
+        p = xtream_out.profile_for(c, acct)
+        return (acct, dict(p)) if p else (None, None)
+
+
+def _host_port(request):
+    """Server details for Xtream apps, from the same address the stream links use (TK_BASE_URL if set)."""
+    from urllib.parse import urlsplit
+    u = urlsplit(base_url(request))
+    return u.hostname or "", str(u.port or (443 if u.scheme == "https" else 80)), u.scheme or "http"
+
+
+@app.api_route("/player_api.php", methods=["GET", "POST"])
+async def xt_player_api(request: Request):
+    q = dict(request.query_params)
+    if request.method == "POST":
+        q.update({k: v for k, v in (await request.form()).items() if isinstance(v, str)})
+    acct, p = await asyncio.to_thread(_xt_account, request, q.get("username"), q.get("password"))
+    if not acct:
+        return JSONResponse(xtream_out.denied())
+    action, base = q.get("action", ""), base_url(request)
+
+    def work():
+        with db.conn() as c:
+            chans = outputs.channels_for(c, p)
+            if action == "get_live_categories":
+                return xtream_out.categories(chans)
+            if action == "get_live_streams":
+                return xtream_out.streams(chans, base, q.get("category_id") or None)
+            if action in ("get_short_epg", "get_simple_data_table"):
+                sid = int(q["stream_id"]) if q.get("stream_id", "").isdigit() else 0
+                ch = next((x for x in chans if x["id"] == sid), None)
+                if not ch:
+                    return {"epg_listings": []}
+                limit = (int(q["limit"]) if q.get("limit", "").isdigit() else 4) if action == "get_short_epg" else None
+                return xtream_out.epg(c, ch, min(limit, 50) if limit else None)
+            if action in ("get_vod_categories", "get_vod_streams", "get_series_categories", "get_series"):
+                return []                                   # films and series over Xtream: not yet
+            if action in ("get_vod_info", "get_series_info"):
+                return {}
+            host, port, scheme = _host_port(request)
+            active = sum(1 for s in manager.info() for v in s.get("viewers", []) if str(v).startswith(acct["username"] + " ·"))
+            return xtream_out.info(acct, q.get("password", ""), host, port, scheme, p["tuner_count"] or 1, active)
+    return JSONResponse(await asyncio.to_thread(work))
+
+
+@app.get("/panel_api.php")
+async def xt_panel_api(request: Request):
+    return await xt_player_api(request)
+
+
+@app.get("/get.php")
+async def xt_get(request: Request, username: str = "", password: str = ""):
+    acct, p = await asyncio.to_thread(_xt_account, request, username, password)
+    if not acct:
+        return PlainTextResponse("Wrong username or app password", status_code=401)
+
+    def work():
+        with db.conn() as c:
+            return xtream_out.m3u(outputs.channels_for(c, p), base_url(request), acct["username"], password)
+    return PlainTextResponse(await asyncio.to_thread(work), media_type="audio/x-mpegurl",
+                             headers={"Content-Disposition": 'attachment; filename="tunerkit.m3u"'})
+
+
+@app.get("/xmltv.php")
+async def xt_xmltv(request: Request, username: str = "", password: str = ""):
+    acct, p = await asyncio.to_thread(_xt_account, request, username, password)
+    if not acct:
+        return PlainTextResponse("Wrong username or app password", status_code=401)
+    base = base_url(request)
+    f = await _epg_file(p["id"], base)
+    if f is not None:
+        return StreamingResponse(iterate_in_threadpool(outputs.gunzip_file(f)), media_type="application/xml")
+    return StreamingResponse(outputs.xmltv(p["id"], base=base), media_type="application/xml")
+
+
+@app.get("/live/{username}/{password}/{cid:int}.ts")
+@app.get("/live/{username}/{password}/{cid:int}")
+async def xt_live(request: Request, username: str, password: str, cid: int):
+    acct, p = await asyncio.to_thread(_xt_account, request, username, password)
+    if not acct:
+        return PlainTextResponse("Wrong username or app password", status_code=401)
+    if not await asyncio.to_thread(_visible, p["token"], cid):
+        raise HTTPException(404, "unknown channel")
+    label = f"{acct['username']} · {auth.client_ip(request) or 'app'}"
+    try:
+        s, q = await manager.join(cid, label, *_variant(p))
+    except NoStream as e:
+        return PlainTextResponse(f"Channel unavailable: {e}", status_code=503)
+    return StreamingResponse(manager.feed(s, q), media_type="video/mp2t", headers={"Cache-Control": "no-store"})
+
+
 # ---------------------------------------------------------------- browser player
 
-def _watch_list(c):
-    """Channels to flick through: the TV Guide's channels (all switched-on ones if no output is on the guide)."""
+def _watch_list(c, request=None):
+    """Channels to flick through: the TV Guide's channels (all switched-on ones if no output is on the guide);
+    for a viewer, their own line-up."""
+    sc = _scope(c, request) if request is not None else None
+    if sc is not None:
+        p = _viewer_profile(c, _viewer(request))
+        return [{"id": r["id"], "name": r["name"], "number": r["number"], "logo": r["logo"]}
+                for r in outputs.channels_for(c, p)] if p else []
     rows = c.execute("""SELECT ch.id, ch.name, ch.number, ch.logo FROM channels ch WHERE ch.enabled=1
                         AND EXISTS (SELECT 1 FROM channel_streams cs WHERE cs.channel_id=ch.id)
                         ORDER BY ch.number IS NULL, ch.number, ch.name COLLATE NOCASE""").fetchall()
@@ -2392,8 +2760,10 @@ def watch_first(request: Request, to: int = 0):
     if to:
         return RedirectResponse(f"/watch/{to}", status_code=303)
     with db.conn() as c:
-        chans = _watch_list(c)
+        chans = _watch_list(c, request)
     if not chans:
+        if _viewer(request):
+            return back("/guide", "There are no channels in your line-up yet. Ask an admin.")
         return back("/channels", "Switch on a channel with a stream to watch it.")
     return RedirectResponse(f"/watch/{chans[0]['id']}", status_code=303)
 
@@ -2402,8 +2772,9 @@ def watch_first(request: Request, to: int = 0):
 def watch_page(request: Request, cid: int):
     now = int(time.time())
     with db.conn() as c:
+        _in_scope(c, request, cid)
         ch = _channel(c, cid)
-        chans = _watch_list(c)
+        chans = _watch_list(c, request)
         ids = [r["id"] for r in chans]
         i = ids.index(cid) if cid in ids else -1
         prev_id = ids[i - 1] if ids and i > 0 else (ids[-1] if ids else None)
@@ -2414,21 +2785,12 @@ def watch_page(request: Request, cid: int):
     return page(request, "watch.html", ch=ch, chans=chans, prev_id=prev_id, next_id=next_id, shows=shows, now=now)
 
 
-def _browser_session_key(cid):
-    """The browser shares the every-track session; it rides on a running one-track (Plex) session instead of
-    opening a second provider connection."""
-    full = manager._key(cid, False)
-    if full not in manager.sessions:
-        for k, sess in manager.sessions.items():
-            if k[0] == cid and not sess.done:
-                return k
-    return full
-
-
 @app.get("/watch/{cid:int}/audio")
-def watch_audio(cid: int):
-    s = manager.sessions.get(_browser_session_key(cid))
-    tracks = s.tracks if s and not s.audio_aac else []
+def watch_audio(request: Request, cid: int):
+    with db.conn() as c:
+        _in_scope(c, request, cid)
+    s = manager.sessions.get(manager._key(cid))
+    tracks = s.tracks if s else []
     return {"tracks": [{"i": i, "code": t.removesuffix("-ad"), "label": audio.label(t, i)} for i, t in enumerate(tracks)]}
 
 
@@ -2436,15 +2798,14 @@ def watch_audio(cid: int):
 async def watch_stream(request: Request, cid: int, a: int = -1, lang: str = ""):
     def ok():
         with db.conn() as c:
-            return c.execute("SELECT 1 FROM channels WHERE id=?", (cid,)).fetchone() is not None
+            sc = _scope(c, request)
+            return (sc is None or cid in sc) and c.execute("SELECT 1 FROM channels WHERE id=?", (cid,)).fetchone() is not None
     if not await asyncio.to_thread(ok):
         raise HTTPException(404, "no such channel")
     label = "browser " + (auth.client_ip(request) or "")
     try:
-        k = _browser_session_key(cid)
-        s, q = await manager.join(cid, label.strip(), audio_aac=k[1], lang=k[2])
-        body = await manager.browser_mp4(s, q, track=a if a >= 0 and not s.audio_aac else None,
-                                         lang=audio.code(lang) if not s.audio_aac else "")
+        s, q = await manager.join(cid, label.strip())
+        body = await manager.browser_mp4(s, q, track=a if a >= 0 else None, lang=audio.code(lang))
     except NoStream as e:
         return PlainTextResponse(f"Channel unavailable: {e}", status_code=503)
     return StreamingResponse(body, media_type="video/mp4", headers={"Cache-Control": "no-store"})

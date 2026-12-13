@@ -16,7 +16,7 @@
 {% if 'film' in vod_menu %}<a href="/films" class="{{ 'on' if path.startswith('/films') or path.startswith('/vod/play/f') }}">Films</a>{% endif %}
 {% if 'series' in vod_menu %}<a href="/series" class="{{ 'on' if path.startswith('/series') or path.startswith('/vod/play/e') }}">Series</a>{% endif %}
 </nav>
-<nav class="nav-admin" aria-label="Manage">
+{% if is_admin %}<nav class="nav-admin" aria-label="Manage">
 <a href="/" class="{{ 'on' if path == '/' }}">Dashboard</a>
 <a href="/channels" class="{{ 'on' if path.startswith(('/channels', '/names', '/logos')) }}">Channels</a>
 <a href="/sources" class="{{ 'on' if path.startswith('/sources') }}">Sources</a>
@@ -24,10 +24,10 @@
 <a href="/profiles" class="{{ 'on' if path.startswith('/profiles') }}">Servers</a>
 <a href="/stats" class="{{ 'on' if path.startswith('/stats') }}">Stats</a>
 <a href="/settings" class="{{ 'on' if path.startswith('/settings') }}">Settings</a>
-</nav>
+</nav>{% endif %}
 <div class="top-end">
-{% if watching %}<a class="live-pill" href="/" title="See what's playing">{{ watching }} playing</a>{% endif %}
-{% if user %}<form method="post" action="/logout" class="inline"><button class="ghost">Sign out</button></form>{% endif %}
+{% if watching and is_admin %}<a class="live-pill" href="/" title="See what's playing">{{ watching }} playing</a>{% endif %}
+{% if user %}<a class="ghost-link" href="/account" title="Your account">{{ user }}</a><form method="post" action="/logout" class="inline"><button class="ghost">Sign out</button></form>{% endif %}
 </div>
 </div>
 </header>{% endif %}
@@ -42,7 +42,7 @@
 <div class="foot-in">
 <div class="foot-brand"><img src="/static/icon.svg" alt="" width="20" height="20"> <b>Tunerkit</b> <span class="mut">{{ version }}</span></div>
 {% if user or not auth_on %}<nav class="foot-links" aria-label="Footer">
-<a href="/guide">TV Guide</a><a href="/guide/search">Search</a><a href="/watch">Watch</a><a href="/recordings">Recordings</a>{% if 'film' in vod_menu %}<a href="/films">Films</a>{% endif %}{% if 'series' in vod_menu %}<a href="/series">Series</a>{% endif %}<a href="/channels">Channels</a><a href="/profiles">Servers</a><a href="/stats">Stats</a><a href="/settings">Settings</a>
+<a href="/guide">TV Guide</a><a href="/guide/search">Search</a><a href="/watch">Watch</a><a href="/recordings">Recordings</a>{% if 'film' in vod_menu %}<a href="/films">Films</a>{% endif %}{% if 'series' in vod_menu %}<a href="/series">Series</a>{% endif %}{% if is_admin %}<a href="/channels">Channels</a><a href="/profiles">Servers</a><a href="/stats">Stats</a><a href="/settings">Settings</a>{% else %}<a href="/account">Account</a>{% endif %}
 </nav>{% endif %}
 <div class="foot-note mut">Live TV for Plex, Jellyfin and your browser</div>
 </div>
