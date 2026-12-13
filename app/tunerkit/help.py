@@ -1,6 +1,8 @@
 """Info bubbles (ⓘ) and the one-line intro at the top of each page."""
 from markupsafe import Markup, escape
 
+_ALERT_AUTH_TIP = "Gotify: an application token (Apps → Create application). ntfy and webhooks: an access token if yours needs one, sent as 'Bearer'. Stored in Tunerkit's database, never shown again."   # help text, not a secret
+
 TIPS = {
     # sources
     "max_streams": "How many channels your provider lets you watch at the same time. Check your plan: most allow 1 or 2. "
@@ -50,7 +52,7 @@ TIPS = {
     "stats_failing": "Streams that failed to start in this period. A stream that keeps failing slows the channel down while Tunerkit tries the next one: move it down or remove it on the channel's page.",
     "rec_clash": "More recordings overlap than this provider's connection limit (padding before and after included). One of them won't get a stream: cancel one, or record it from another source. Live viewers and Plex's own recordings also use connections and aren't counted here.",
     "alert_url": "Gotify: your server's address (https://gotify.example.com). ntfy: the topic's full address (https://ntfy.sh/my-tunerkit). Webhook: any address that takes a JSON POST with title and message (Home Assistant, Discord bridge…).",
-    "alert_token": "Gotify: an application token (Apps → Create application). ntfy and webhooks: an access token if yours needs one, sent as 'Bearer'. Stored in Tunerkit's database, never shown again.",
+    "alert_token": _ALERT_AUTH_TIP,
     "device_id": "Tuners have an ID with a check digit. IDs made before Tunerkit 0.4.4 may fail it, and apps that search the network (TK_DISCOVERY) can skip them. Adding the tuner by its address works either way.",
     "api_key": "Made in Jellyfin (Dashboard → API Keys) or Emby (Settings → Advanced → API Keys). Tunerkit uses it once and doesn't keep it.",
     "tk_base": "The address Jellyfin or Emby uses to reach Tunerkit. Change it only if they reach it another way, such as a Docker network name.",
