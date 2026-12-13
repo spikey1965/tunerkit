@@ -1,6 +1,8 @@
 """Streaming M3U / M3U8 playlist parser (reads line by line, so 50k-entry playlists are fine)."""
 import re
 
+from .. import catchup
+
 _ATTR = re.compile(r'([A-Za-z0-9_-]+)="([^"]*)"')
 
 
@@ -18,9 +20,13 @@ def parse(lines):
     info = None
     group = ""
     opts = {}
+    head_attrs = {}                       # #EXTM3U catchup="..." catchup-days="..." apply to every entry
     for raw in lines:
         line = raw.strip().lstrip("﻿")
         if not line:
+            continue
+        if line.startswith("#EXTM3U"):
+            head_attrs = {k.lower(): v.strip() for k, v in _ATTR.findall(line)}
             continue
         if line.startswith("#EXTINF"):
             head, title = _split_extinf(line)
@@ -32,6 +38,7 @@ def parse(lines):
                 "tvg_name": attrs.get("tvg-name", ""),
                 "logo": attrs.get("tvg-logo", ""),
                 "chno": attrs.get("tvg-chno") or attrs.get("channel-number", ""),
+                "_attrs": attrs,
             }
             group = ""
             opts = {}
@@ -54,6 +61,8 @@ def parse(lines):
                 entry["name"] = line
             entry["url"] = line
             entry["headers"] = dict(opts)
+            entry["catchup"], entry["catchup_src"], entry["catchup_days"] = catchup.from_m3u(
+                entry.pop("_attrs", {}), line, head_attrs)
             yield entry
             info, group, opts = None, "", {}
 

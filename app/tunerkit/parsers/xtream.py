@@ -1,5 +1,7 @@
 """Xtream Codes API client: live channels, films and series."""
 import re
+
+from .. import catchup
 from urllib.parse import quote
 
 
@@ -55,6 +57,7 @@ def live(client, server, user, pw):
             "url": f"{base}/live/{quote(user, safe='')}/{quote(pw, safe='')}/{sid}.ts",
             "headers": {},
         })
+        entries[-1]["catchup"], entries[-1]["catchup_src"], entries[-1]["catchup_days"] = catchup.from_xtream(s)
     return info, entries
 
 

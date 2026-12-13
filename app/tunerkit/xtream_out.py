@@ -64,7 +64,9 @@ def categories(chans):
     return out
 
 
-def streams(chans, base, cat=None):
+def streams(chans, base, cat=None, archive=None):
+    """archive: {channel id: days of catch-up}; those channels are offered for catch-up (tv_archive)."""
+    archive = archive or {}
     out = []
     for i, ch in enumerate(chans):
         g = ch["group_title"] or "Other"
@@ -74,8 +76,8 @@ def streams(chans, base, cat=None):
         out.append({"num": _num(ch, i), "name": ch["name"], "stream_type": "live", "stream_id": ch["id"],
                     "stream_icon": outputs.logo_url(ch["logo"], base), "epg_channel_id": outputs.guide_id(ch),
                     "added": str(ch.get("created") or 0), "is_adult": 0, "category_id": cid,
-                    "category_ids": [int(cid)], "custom_sid": "", "tv_archive": 0, "direct_source": "",
-                    "tv_archive_duration": 0})
+                    "category_ids": [int(cid)], "custom_sid": "", "tv_archive": 1 if archive.get(ch["id"]) else 0,
+                    "direct_source": "", "tv_archive_duration": archive.get(ch["id"], 0)})
     return out
 
 
@@ -87,7 +89,7 @@ def _utc(t):
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def epg(c, ch, limit=None, now=None):
+def epg(c, ch, limit=None, now=None, days=0):
     """get_short_epg (limit given: now and next) or get_simple_data_table (the whole listing)."""
     now = int(now or time.time())
     if not ch["epg_xml_id"]:
@@ -95,7 +97,7 @@ def epg(c, ch, limit=None, now=None):
     q = """SELECT rowid, start, stop, title, sub_title, descr FROM programmes WHERE source_id=? AND xml_id=? AND stop>?
            ORDER BY start"""
     rows = c.execute(q + (f" LIMIT {int(limit)}" if limit else ""), (ch["epg_source_id"], ch["epg_xml_id"],
-                                                                      now if limit else now - 6 * 3600)).fetchall()
+                                                                      now if limit else now - max(6 * 3600, days * 86400))).fetchall()
     out = []
     for r in rows:
         title = r["title"] + (f": {r['sub_title']}" if r["sub_title"] else "")
@@ -105,17 +107,19 @@ def epg(c, ch, limit=None, now=None):
                 "stream_id": str(ch["id"])}
         if not limit:
             item["now_playing"] = 1 if r["start"] <= now < r["stop"] else 0
-            item["has_archive"] = 0
+            item["has_archive"] = 1 if days and r["stop"] <= now and r["start"] >= now - days * 86400 else 0
         out.append(item)
     return {"epg_listings": out}
 
 
-def m3u(chans, base, user, password):
+def m3u(chans, base, user, password, archive=None):
+    archive = archive or {}
     u, p = quote(user, safe=""), quote(password, safe="")
     out = [f'#EXTM3U url-tvg="{base}/xmltv.php?username={u}&password={p}"']
     for i, ch in enumerate(chans):
         out.append(f'#EXTINF:-1 tvg-id="{outputs.guide_id(ch)}" tvg-name="{outputs._attr(ch["name"])}" '
                    f'tvg-logo="{outputs._attr(outputs.logo_url(ch["logo"], base))}" tvg-chno="{_num(ch, i)}" '
-                   f'group-title="{outputs._attr(ch["group_title"] or "Other")}",{ch["name"]}')
+                   f'group-title="{outputs._attr(ch["group_title"] or "Other")}"'
+                   + (f' catchup="xc" catchup-days="{archive[ch["id"]]}"' if archive.get(ch["id"]) else "") + f',{ch["name"]}')
         out.append(f"{base}/live/{u}/{p}/{ch['id']}.ts")
     return "\n".join(out) + "\n"

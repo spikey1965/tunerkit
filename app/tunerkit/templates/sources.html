@@ -2,7 +2,7 @@
 <h1>Sources</h1>
 <div class="card"><table><thead><tr><th>Name</th><th>Type</th><th>Streams</th><th>Connections</th><th>Refreshed</th><th>Status</th><th></th></tr></thead><tbody>
 {% set now_ts = clock_now() %}{% for s in sources %}<tr>
-<td><b>{{ s.name }}</b></td><td>{{ s.kind }}</td><td>{{ s.stream_count }}</td>
+<td><b>{{ s.name }}</b></td><td>{{ s.kind }}</td><td>{{ s.stream_count }}{% if cu.get(s.id) %}<br><span class="small mut" title="Past shows from this provider's archive can be played again from the TV Guide">↺ {{ cu[s.id][0] }} with catch-up, up to {{ cu[s.id][1] }} days</span>{% endif %}</td>
 <td>{{ in_use[s.id] }} / {{ s.max_streams or '∞' }}</td>
 <td>{{ s.last_refresh|ago }}{% if ('source', s.id) in queued %} <span class="pill">queued</span>{% endif %}</td>
 <td>{% set exp = expiry(s.info) %}{% set gone = exp and exp <= now_ts and (s.last_refresh or 0) > exp %}{% if gone %}<span class="bad small">Account expired {{ exp|day }}</span>{% if s.last_error %}<br>{% endif %}{% endif %}{% if s.last_error %}<span class="bad small">{{ s.last_error }}</span>{% elif not s.enabled %}<span class="mut">off</span>{% elif not gone %}<span class="ok">OK</span>{% if exp and exp > now_ts %}<br><span class="small {{ 'bad' if exp - now_ts < 3*86400 else 'mut' }}">Runs out {{ exp|day }}</span>{% elif exp %}<br><span class="small mut">Checking for a renewal…</span>{% endif %}{% endif %}</td>

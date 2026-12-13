@@ -21,7 +21,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import audio, auth, catalog, discovery, config, db, downloads, guides, help as helptext, lineups, mediaservers, notify, suggestions, outputs, recorder, transcode, tvguide, vod, xtream_out
+from . import audio, auth, catalog, catchup, discovery, config, db, downloads, guides, help as helptext, lineups, mediaservers, notify, suggestions, outputs, recorder, transcode, tvguide, vod, xtream_out
 from .parsers import xtream
 from .proxy import NoStream, manager
 from .redact import redact
@@ -250,12 +250,13 @@ app = FastAPI(title="Tunerkit", lifespan=lifespan, docs_url=None, redoc_url=None
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 OPEN = ("/o/", "/s/", "/hdhr/", "/static/", "/l/", "/v/", "/vfs/")
-OPEN_EXACT = ("/login", "/setup", "/health", "/player_api.php", "/get.php", "/xmltv.php", "/panel_api.php")
-XTREAM_STREAM = re.compile(r"^/live/[^/]+/[^/]+/\d+(\.ts)?$")   # Xtream apps: app password in the path
+OPEN_EXACT = ("/login", "/setup", "/health", "/sw.js", "/manifest.webmanifest", "/streaming/timeshift.php", "/player_api.php", "/get.php", "/xmltv.php", "/panel_api.php")
+XTREAM_STREAM = re.compile(r"^/(live/[^/]+/[^/]+|timeshift/[^/]+/[^/]+/\d+/[^/]+)/\d+(\.ts)?$")   # Xtream apps: app password in the path
 
 
 # Viewer accounts: everything is refused except these (deny by default, so a new admin page is safe without changes).
 VIEWER_GET = (re.compile(r"^/guide(/show|/search)?$"), re.compile(r"^/watch(/\d+(/audio|/live\.mp4)?)?$"),
+              re.compile(r"^/catchup/\d+(/\d+\.mp4)?$"),
               re.compile(r"^/recordings$"), re.compile(r"^/account$"))
 VIEWER_POST = (re.compile(r"^/guide/fav$"), re.compile(r"^/recordings/add$"), re.compile(r"^/recordings/\d+/(cancel|delete)$"),
                re.compile(r"^/recordings/rules/\d+/delete$"), re.compile(r"^/logout$"),
@@ -350,6 +351,21 @@ def _safe_next(n):
 @app.get("/health")
 def health():
     return {"ok": True, "version": config.VERSION}
+
+
+# ---------------------------------------------------------------- home screen app (PWA)
+# The service worker must be served from / so it covers the whole site; it stores only the offline page.
+
+@app.get("/sw.js")
+def service_worker():
+    return FileResponse(HERE / "static" / "pwa" / "sw.js", media_type="text/javascript; charset=utf-8",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/manifest.webmanifest")
+def web_manifest():
+    return FileResponse(HERE / "static" / "pwa" / "manifest.webmanifest", media_type="application/manifest+json",
+                        headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/setup", response_class=HTMLResponse)
@@ -972,8 +988,10 @@ def sources_page(request: Request):
     with db.conn() as c:
         rows = c.execute("SELECT * FROM sources ORDER BY name").fetchall()
         merge = catalog.db_setting(c, "auto_merge", "1") == "1"
+        cu = {r["source_id"]: (r["n"], r["d"]) for r in c.execute(
+            "SELECT source_id, COUNT(*) AS n, MAX(catchup_days) AS d FROM streams WHERE catchup!='' GROUP BY source_id")}
     in_use = {r["id"]: manager.in_use(r["id"]) for r in rows}
-    return page(request, "sources.html", sources=rows, merge=merge, in_use=in_use, queued=queued)
+    return page(request, "sources.html", sources=rows, merge=merge, in_use=in_use, queued=queued, cu=cu)
 
 
 def _int(v, default=0, lo=0, hi=100000):
@@ -2276,11 +2294,12 @@ def guide_page(request: Request, tab: str = "", t: int = 0, g: str = ""):
         if g:
             chans = [ch for ch in chans if (ch["group_title"] or "") == g]
         rows = tvguide.grid(c, chans, start, end)
+        cu = catchup.days_by_channel(c, {ch["id"] for ch, _ in rows}) if start < now else {}
         booked = {(r[0], r[1]) for r in c.execute(
             "SELECT channel_id, start FROM recordings WHERE status IN ('scheduled','recording') AND stop>?", (start,))}
     marks = [(start + i * tvguide.SLOT, i * 100 / (tvguide.HOURS * 2)) for i in range(tvguide.HOURS * 2)]
     now_pos = (now - start) * 100 / (end - start) if start <= now < end else None
-    return page(request, "guide.html", tabs=tabs, cur=cur, groups=groups, g=g, rows=rows, favs=favs, booked=booked, start=start,
+    return page(request, "guide.html", tabs=tabs, cur=cur, groups=groups, g=g, rows=rows, favs=favs, booked=booked, cu=cu, start=start,
                 end=end, now=now, now_pos=now_pos, marks=marks, step=2 * 3600, slot=tvguide.SLOT,
                 here=str(request.url.path) + ("?" + request.url.query if request.url.query else ""))
 
@@ -2310,8 +2329,9 @@ def guide_show(request: Request, c: int = 0, s: int = 0):
                                 AND title=? AND start>? ORDER BY start LIMIT 8""",
                              (ch["epg_source_id"], ch["epg_xml_id"], p["title"], p["start"])).fetchall()
         fav = cid in tvguide.favourite_ids(conn, _user(request))
+        cu_ok = catchup.available(catchup.days_by_channel(conn, {cid}).get(cid, 0), p["start"], now)
     return page(request, "show.html", ch=ch, prog=p, now=now, booked=booked, rule=rule, later=later, fav=fav,
-                rec_on=recorder.enabled())
+                rec_on=recorder.enabled(), catchup_ok=cu_ok)
 
 
 @app.get("/guide/search", response_class=HTMLResponse)
@@ -2674,14 +2694,16 @@ async def xt_player_api(request: Request):
             if action == "get_live_categories":
                 return xtream_out.categories(chans)
             if action == "get_live_streams":
-                return xtream_out.streams(chans, base, q.get("category_id") or None)
+                return xtream_out.streams(chans, base, q.get("category_id") or None,
+                                          catchup.days_by_channel(c, {x["id"] for x in chans}))
             if action in ("get_short_epg", "get_simple_data_table"):
                 sid = int(q["stream_id"]) if q.get("stream_id", "").isdigit() else 0
                 ch = next((x for x in chans if x["id"] == sid), None)
                 if not ch:
                     return {"epg_listings": []}
                 limit = (int(q["limit"]) if q.get("limit", "").isdigit() else 4) if action == "get_short_epg" else None
-                return xtream_out.epg(c, ch, min(limit, 50) if limit else None)
+                return xtream_out.epg(c, ch, min(limit, 50) if limit else None,
+                                      days=catchup.days_by_channel(c, {sid}).get(sid, 0))
             if action in ("get_vod_categories", "get_vod_streams", "get_series_categories", "get_series"):
                 return []                                   # films and series over Xtream: not yet
             if action in ("get_vod_info", "get_series_info"):
@@ -2705,7 +2727,9 @@ async def xt_get(request: Request, username: str = "", password: str = ""):
 
     def work():
         with db.conn() as c:
-            return xtream_out.m3u(outputs.channels_for(c, p), base_url(request), acct["username"], password)
+            chans = outputs.channels_for(c, p)
+            return xtream_out.m3u(chans, base_url(request), acct["username"], password,
+                                  catchup.days_by_channel(c, {x["id"] for x in chans}))
     return PlainTextResponse(await asyncio.to_thread(work), media_type="audio/x-mpegurl",
                              headers={"Content-Disposition": 'attachment; filename="tunerkit.m3u"'})
 
@@ -2736,6 +2760,264 @@ async def xt_live(request: Request, username: str, password: str, cid: int):
     except NoStream as e:
         return PlainTextResponse(f"Channel unavailable: {e}", status_code=503)
     return StreamingResponse(manager.feed(s, q), media_type="video/mp2t", headers={"Cache-Control": "no-store"})
+
+
+# ---------------------------------------------------------------- catch-up (past shows from the provider's archive)
+
+def _cu_show(c, cid, start):
+    """The guide entry for a past show on this channel (stop, title), or None."""
+    ch = c.execute("SELECT epg_source_id, epg_xml_id, name FROM channels WHERE id=?", (cid,)).fetchone()
+    if not ch or not ch["epg_xml_id"]:
+        return None
+    return c.execute("SELECT * FROM programmes WHERE source_id=? AND xml_id=? AND start=?",
+                     (ch["epg_source_id"], ch["epg_xml_id"], start)).fetchone()
+
+
+def _cu_target(cid, start, stop, now):
+    """(stream row, provider address) for this piece of the past, or (None, '')."""
+    with db.conn() as c:
+        st = catchup.stream_for(c, cid, start, now)
+    if not st:
+        return None, ""
+    tz = ""
+    try:
+        tz = (json.loads(st["source_info"]) or {}).get("timezone", "") if st["source_info"] else ""
+    except ValueError:
+        pass
+    return st, catchup.url_for(st, start, stop, now, tz)
+
+
+class _EndStream(StreamingResponse):
+    """A stream whose clean-up always runs: when it ends, when the player goes away mid-stream (Starlette then skips
+    background tasks), and when the player left before it started."""
+
+    def __init__(self, *a, on_end=None, **kw):
+        super().__init__(*a, **kw)
+        self._on_end = on_end
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            if self._on_end:
+                await self._on_end()
+
+
+async def _cu_open(st, url, key, title, viewer):
+    """Take a connection of the stream's source and open the provider's archive address.
+    Returns (upstream response or None for HLS, close function) or a PlainTextResponse to send instead."""
+    sid = st["source_id"]
+    if (st["max_streams"] and manager.in_use(sid) >= st["max_streams"]
+            and not (await downloads.give_way(sid) and manager.in_use(sid) < st["max_streams"])):
+        return PlainTextResponse(f"All {st['max_streams']} of this source's connections are in use. Stop something else first.",
+                                 status_code=503)
+    vod.usage.open(sid, key, title, st["source_name"], viewer)
+    closed = []
+
+    async def close(up=None):
+        if not closed:                                  # first, and without waiting: this can run while cancelled
+            closed.append(1)
+            vod.usage.close(sid, key)
+        if up is not None:
+            try:
+                await up.aclose()
+            except BaseException:
+                pass
+    if url.split("?", 1)[0].lower().endswith(".m3u8"):
+        return None, close                              # ffmpeg reads HLS itself
+    hdrs = {"User-Agent": config.USER_AGENT}
+    extra = json.loads(st["headers"]) if st["headers"] else {}
+    if extra.get("user_agent"):
+        hdrs["User-Agent"] = extra["user_agent"]
+    if extra.get("referrer"):
+        hdrs["Referer"] = extra["referrer"]
+    try:
+        req = manager.client.build_request("GET", url, headers=hdrs, timeout=httpx.Timeout(connect=15, read=60, write=10, pool=10))
+        up = await manager.client.send(req, stream=True, follow_redirects=True)
+    except Exception as e:
+        await close()
+        log.warning("catch-up %s: %s", key, redact(str(e) or type(e).__name__)[:200])
+        return PlainTextResponse("The provider didn't answer.", status_code=502)
+    if up.status_code != 200:
+        await close(up)
+        return PlainTextResponse(f"The provider has no recording of this (HTTP {up.status_code}). It may be older than "
+                                 "its catch-up keeps, or not archived on this channel.", status_code=502)
+    return up, close
+
+
+async def _ffmpeg_out(args_in, out_args, up, close, sid, key):
+    """Run ffmpeg on the archive (piped in from `up`, or read by ffmpeg itself).
+    Returns (body, stop): stop() ends everything and frees the connection. It is safe to call more than once, and
+    must also run when the player leaves before the body was ever read (browsers often open a video twice)."""
+    try:
+        proc = await asyncio.create_subprocess_exec(*args_in, *out_args, stdin=asyncio.subprocess.PIPE if up else asyncio.subprocess.DEVNULL,
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    except (FileNotFoundError, PermissionError):
+        await close(up)
+        raise NoStream("ffmpeg is not installed")
+
+    async def pump():
+        try:
+            async for chunk in up.aiter_bytes(1 << 16):
+                vod.usage.sent(sid, key, len(chunk))
+                proc.stdin.write(chunk)
+                await proc.stdin.drain()
+        except Exception:
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
+    feeder = asyncio.create_task(pump()) if up else None
+    done = []
+
+    async def stop():
+        if done:
+            return
+        done.append(1)
+        if feeder:
+            feeder.cancel()
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        await close(up)
+        try:
+            await asyncio.wait_for(proc.wait(), 5)
+        except BaseException:
+            pass
+
+    async def body():
+        try:
+            while True:
+                chunk = await proc.stdout.read(1 << 16)
+                if not chunk:
+                    break
+                if not up:
+                    vod.usage.sent(sid, key, len(chunk))
+                yield chunk
+        finally:
+            await stop()
+    return body(), stop
+
+
+def _cu_in(url, st, up):
+    """ffmpeg input arguments: the piped archive, or the HLS address."""
+    if up is not None:
+        return [config.FFMPEG, "-hide_banner", "-nostats", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt",
+                "-f", "mpegts", "-i", "pipe:0"]
+    extra = json.loads(st["headers"]) if st["headers"] else {}
+    args = [config.FFMPEG, "-hide_banner", "-nostats", "-loglevel", "error", "-nostdin",
+            "-user_agent", extra.get("user_agent") or config.USER_AGENT]
+    if extra.get("referrer"):
+        args += ["-headers", f"Referer: {extra['referrer']}\r\n"]
+    return args + ["-extension_picky", "0", "-i", url]
+
+
+@app.get("/catchup/{cid:int}", response_class=HTMLResponse)
+def catchup_page(request: Request, cid: int, s: int = 0, o: int = 0):
+    now = int(time.time())
+    with db.conn() as c:
+        _in_scope(c, request, cid)
+        ch = _channel(c, cid)
+        p = _cu_show(c, cid, s)
+        days = catchup.days_by_channel(c, {cid}).get(cid, 0)
+    if not p:
+        raise HTTPException(404, "that show is no longer in the guide")
+    if not catchup.available(days, p["start"], now):
+        return back(f"/guide/show?c={cid}&s={s}", "This show can't be played again: it's outside the channel's catch-up.")
+    length = max(1, (min(p["stop"], now) - p["start"]) // 60)
+    o = max(0, min(o, length - 1))
+    return page(request, "catchup.html", ch=ch, prog=p, now=now, o=o, length=length, live=p["stop"] > now,
+                src=f"/catchup/{cid}/{p['start']}.mp4?o={o}")
+
+
+@app.get("/catchup/{cid:int}/{start:int}.mp4")
+async def catchup_stream(request: Request, cid: int, start: int, o: int = 0):
+    now = int(time.time())
+
+    def look():
+        with db.conn() as c:
+            sc = _scope(c, request)
+            if sc is not None and cid not in sc:
+                return None
+            return _cu_show(c, cid, start)
+    p = await asyncio.to_thread(look)
+    if not p:
+        raise HTTPException(404, "no such show")
+    begin = p["start"] + max(0, o) * 60
+    st, url = await asyncio.to_thread(_cu_target, cid, p["start"], p["stop"], now)
+    if not url:
+        return PlainTextResponse("This channel has no catch-up for that time.", status_code=404)
+    if begin != p["start"]:
+        url = catchup.url_for(st, begin, p["stop"], now, (json.loads(st["source_info"] or "{}") or {}).get("timezone", ""))
+    viewer = getattr(request.state, "user", None) or "browser " + (auth.client_ip(request) or "")
+    key = f"cu{cid}-{begin}-{secrets.token_hex(3)}"
+    r = await _cu_open(st, url, key, f"{p['title']} (catch-up)", viewer.strip())
+    if isinstance(r, Response):
+        return r
+    up, close = r
+    out = ["-map", "0:v:0?", "-map", "0:a:0?", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000",
+           "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "1000000", "pipe:1"]
+    try:
+        body, stop = await _ffmpeg_out(_cu_in(url, st, up), out, up, close, st["source_id"], key)
+    except NoStream as e:
+        return PlainTextResponse(f"Catch-up unavailable: {e}", status_code=503)
+    return _EndStream(body, media_type="video/mp4", headers={"Cache-Control": "no-store"}, on_end=stop)
+
+
+async def _xt_timeshift(request, username, password, cid, start_s, minutes):
+    acct, p = await asyncio.to_thread(_xt_account, request, username, password)
+    if not acct:
+        return PlainTextResponse("Wrong username or app password", status_code=401)
+    if not await asyncio.to_thread(_visible, p["token"], cid):
+        raise HTTPException(404, "unknown channel")
+    try:
+        start = catchup.parse_xc_start(start_s)
+    except ValueError:
+        return PlainTextResponse("Bad start time", status_code=400)
+    now = int(time.time())
+    stop = start + max(1, min(int(minutes or 60), 24 * 60)) * 60
+    st, url = await asyncio.to_thread(_cu_target, cid, start, stop - catchup.END_PAD, now)
+    if not url:
+        return PlainTextResponse("This channel has no catch-up for that time.", status_code=404)
+    key = f"cu{cid}-{start}-{secrets.token_hex(3)}"
+    r = await _cu_open(st, url, key, "catch-up", f"{acct['username']} · {auth.client_ip(request) or 'app'}")
+    if isinstance(r, Response):
+        return r
+    up, close = r
+    if up is not None:                                   # MPEG-TS from the provider: pass it on as it is
+
+        async def body():
+            try:
+                async for chunk in up.aiter_bytes(1 << 16):
+                    vod.usage.sent(st["source_id"], key, len(chunk))
+                    yield chunk
+            except (httpx.StreamClosed, httpx.ReadError, RuntimeError):
+                pass
+            finally:
+                await close(up)
+        return _EndStream(body(), media_type="video/mp2t", headers={"Cache-Control": "no-store"}, on_end=lambda: close(up))
+    try:
+        body, stop = await _ffmpeg_out(_cu_in(url, st, None), ["-map", "0:v?", "-map", "0:a?", "-c", "copy", "-f", "mpegts", "pipe:1"],
+                                       None, close, st["source_id"], key)
+    except NoStream as e:
+        return PlainTextResponse(f"Catch-up unavailable: {e}", status_code=503)
+    return _EndStream(body, media_type="video/mp2t", headers={"Cache-Control": "no-store"}, on_end=stop)
+
+
+@app.get("/timeshift/{username}/{password}/{minutes:int}/{start}/{cid:int}.ts")
+@app.get("/timeshift/{username}/{password}/{minutes:int}/{start}/{cid:int}")
+async def xt_timeshift(request: Request, username: str, password: str, minutes: int, start: str, cid: int):
+    return await _xt_timeshift(request, username, password, cid, start, minutes)
+
+
+@app.get("/streaming/timeshift.php")
+async def xt_timeshift_php(request: Request, username: str = "", password: str = "", stream: int = 0, start: str = "",
+                           duration: int = 60):
+    return await _xt_timeshift(request, username, password, stream, start, duration)
 
 
 # ---------------------------------------------------------------- browser player
@@ -2782,7 +3064,9 @@ def watch_page(request: Request, cid: int):
         shows = c.execute("""SELECT title, start, stop FROM programmes WHERE source_id=? AND xml_id=? AND stop>?
                              ORDER BY start LIMIT 2""", (ch["epg_source_id"], ch["epg_xml_id"], now)).fetchall() \
             if ch["epg_xml_id"] else []
-    return page(request, "watch.html", ch=ch, chans=chans, prev_id=prev_id, next_id=next_id, shows=shows, now=now)
+        cu_days = catchup.days_by_channel(c, {cid}).get(cid, 0)
+    return page(request, "watch.html", ch=ch, chans=chans, prev_id=prev_id, next_id=next_id, shows=shows, now=now,
+                cu_days=cu_days)
 
 
 @app.get("/watch/{cid:int}/audio")

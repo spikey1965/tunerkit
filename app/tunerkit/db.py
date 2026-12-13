@@ -325,9 +325,16 @@ def init():
         if "transcode" not in cols:                      # '' or a transcode.PRESETS name (0.5.0)
             c.execute("ALTER TABLE profiles ADD COLUMN transcode TEXT NOT NULL DEFAULT ''")
             c.commit()
-        if "audio_langs" not in {r[1] for r in c.execute("PRAGMA table_info(streams)")}:
+        stcols = {r[1] for r in c.execute("PRAGMA table_info(streams)")}
+        if "audio_langs" not in stcols:
             c.execute("ALTER TABLE streams ADD COLUMN audio_langs TEXT NOT NULL DEFAULT ''")   # learnt from ffmpeg
             c.commit()
+        if "catchup" not in stcols:                      # provider catch-up (0.5.1): see catchup.py
+            c.execute("ALTER TABLE streams ADD COLUMN catchup TEXT NOT NULL DEFAULT ''")       # '' | xc | default | ...
+            c.execute("ALTER TABLE streams ADD COLUMN catchup_src TEXT NOT NULL DEFAULT ''")   # playlist template
+            c.execute("ALTER TABLE streams ADD COLUMN catchup_days INTEGER NOT NULL DEFAULT 0")
+            c.commit()
+        c.execute("CREATE INDEX IF NOT EXISTS streams_catchup ON streams(id) WHERE catchup!=''")
         scols = {r[1] for r in c.execute("PRAGMA table_info(sources)")}
         if "keep_groups" not in scols:                   # import filter (0.4.16)
             c.execute("ALTER TABLE sources ADD COLUMN keep_groups TEXT NOT NULL DEFAULT ''")

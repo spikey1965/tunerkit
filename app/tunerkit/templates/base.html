@@ -2,6 +2,10 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}Tunerkit{% endblock %} · Tunerkit</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<meta name="theme-color" content="#0f1b33"><link rel="apple-touch-icon" href="/static/pwa/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tunerkit"><meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="stylesheet" href="/static/style.css?v={{ version }}">{% block head %}{% endblock %}</head>
 <body>
 {% set path = request.url.path %}
@@ -26,6 +30,7 @@
 <a href="/settings" class="{{ 'on' if path.startswith('/settings') }}">Settings</a>
 </nav>{% endif %}
 <div class="top-end">
+<button class="ghost getapp" id="getApp" type="button" hidden title="Put Tunerkit on your phone or computer"><svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16"><rect x="7" y="2.5" width="10" height="19" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 18.5h2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Get the app</span></button>
 {% if watching and is_admin %}<a class="live-pill" href="/" title="See what's playing">{{ watching }} playing</a>{% endif %}
 {% if user %}<a class="ghost-link" href="/account" title="Your account">{{ user }}</a><form method="post" action="/logout" class="inline"><button class="ghost">Sign out</button></form>{% endif %}
 </div>
@@ -47,5 +52,6 @@
 <div class="foot-note mut">Live TV for Plex, Jellyfin and your browser</div>
 </div>
 </footer>
+<dialog id="appDlg" aria-labelledby="appDlgT"><div class="ad" id="appDlgB"></div></dialog>
 <script src="/static/app.js?v={{ version }}"></script>
 </body></html>

@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}{{ prog.title }} (catch-up){% endblock %}{% block body %}
+<p><a href="/guide/show?c={{ ch.id }}&s={{ prog.start }}">← {{ prog.title }}</a></p>
+<div class="watch-head"><h1>{% if ch.logo %}<img class="logo" src="{{ ch.logo }}" alt="" referrerpolicy="no-referrer"> {% endif %}{{ prog.title }}</h1></div>
+<p class="mut">{{ ch.number|num }} {{ ch.name }} · {{ prog.start|day }} {{ prog.start|clock }}–{{ prog.stop|clock }}{% if live %} · <span class="ok">still on</span>{% endif %}</p>
+<div class="player"><video id="cu-player" data-src="{{ src }}" data-o="{{ o }}" controls autoplay playsinline preload="none"></video>
+<p id="cu-msg" class="small mut">Asking your provider for the recording… this can take a few seconds.</p></div>
+<div class="row cu-jump" style="align-items:center;margin-top:10px">
+<a class="btn" href="/catchup/{{ ch.id }}?s={{ prog.start }}&o={{ [o - 10, 0]|max }}" title="Go back 10 minutes">⟲ 10 min</a>
+<span class="small mut" id="cu-pos" data-o="{{ o }}" data-len="{{ length }}">From {{ o }} min</span>
+<a class="btn" href="/catchup/{{ ch.id }}?s={{ prog.start }}&o={{ [o + 10, length - 1]|min }}" title="Go forward 10 minutes">10 min ⟳</a>
+{% if o %}<a class="btn" href="/catchup/{{ ch.id }}?s={{ prog.start }}">↺ From the start</a>{% endif %}
+{% if live %}<a class="btn primary" href="/watch/{{ ch.id }}">● Go live</a>{% endif %}
+</div>
+{% if prog.descr %}<p class="mut" style="max-width:80ch">{{ prog.descr }}</p>{% endif %}
+<p class="small mut">Catch-up comes from your provider's archive and uses one of its connections while it plays. Use the buttons to skip: the player can't seek in a stream it's still receiving.</p>
+{% endblock %}

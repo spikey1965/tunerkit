@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx
 
-from . import config, db, matching, vod
+from . import catchup, config, db, matching, vod
 from .redact import redact
 from .parsers import m3u, xmltv, xtream
 
@@ -112,13 +112,16 @@ def refresh_source(source_id):
             if info:
                 ui = info.get("user_info") or {}
                 extra = {k: ui.get(k) for k in ("status", "exp_date", "max_connections", "active_cons")}
+                extra["timezone"] = str((info.get("server_info") or {}).get("timezone") or "")   # for catch-up times
                 if not max_streams and str(ui.get("max_connections") or "").isdigit():
                     max_streams = int(ui["max_connections"])
             c.execute("UPDATE sources SET last_refresh=?, last_error=NULL, stream_count=?, info=?, max_streams=? WHERE id=?",
                       (int(time.time()), len(entries), json.dumps(extra) if extra else None, max_streams, source_id))
         with db.conn() as c:   # own transaction: the slow part (fuzzy matching) runs before its first write
             mapped = automap(c)
+        cu = sum(1 for e in entries if e.get("catchup"))
         msg = (f"{len(entries)} streams ({added} new, {removed} gone)" + (f", {skipped} left out by the group filter" if skipped else "")
+               + (f", {cu} with catch-up" if cu else "")
                + f", {mapped} channels matched to guide"
                + (f", {vod_msg}" if vod_msg else "") + f", {time.time() - t0:.1f}s")
         log.info("source %s: %s", src["name"], msg)
@@ -208,15 +211,18 @@ def store_streams(c, source_id, entries, use_numbers=False):
     updates, new = [], []
     for e in entries:
         hdr = json.dumps(e["headers"]) if e.get("headers") else ""
+        cu = (e.get("catchup") or "", e.get("catchup_src") or "", int(e.get("catchup_days") or 0))
         if e["ext_id"] in existing:
-            updates.append((e["name"], e["group"], e["tvg_id"], e["logo"], e["url"], hdr, now, existing[e["ext_id"]]))
+            updates.append((e["name"], e["group"], e["tvg_id"], e["logo"], e["url"], hdr, now, *cu, existing[e["ext_id"]]))
         else:
             cur = c.execute(
-                "INSERT INTO streams(source_id, ext_id, name, group_title, tvg_id, logo, url, headers, seen) VALUES(?,?,?,?,?,?,?,?,?)",
-                (source_id, e["ext_id"], e["name"], e["group"], e["tvg_id"], e["logo"], e["url"], hdr, now))
+                """INSERT INTO streams(source_id, ext_id, name, group_title, tvg_id, logo, url, headers, seen, catchup, catchup_src,
+                   catchup_days) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (source_id, e["ext_id"], e["name"], e["group"], e["tvg_id"], e["logo"], e["url"], hdr, now, *cu))
             existing[e["ext_id"]] = cur.lastrowid
             new.append((cur.lastrowid, e))
-    c.executemany("UPDATE streams SET name=?, group_title=?, tvg_id=?, logo=?, url=?, headers=?, seen=? WHERE id=?", updates)
+    c.executemany("""UPDATE streams SET name=?, group_title=?, tvg_id=?, logo=?, url=?, headers=?, seen=?, catchup=?, catchup_src=?,
+                     catchup_days=? WHERE id=?""", updates)
     removed = c.execute("DELETE FROM streams WHERE source_id=? AND seen<?", (source_id, now)).rowcount
     attach_new(c, new, use_numbers)
     # channels nobody switched on and that lost every stream are just clutter
@@ -290,7 +296,9 @@ def refresh_epg(epg_id):
         raise ValueError("no such guide source")
     t0 = time.time()
     now = int(t0)
-    window = (now - 6 * 3600, now + config.EPG_DAYS * 86400)
+    with db.conn() as c:
+        past = catchup.keep_past_days(c) * 86400
+    window = (now - max(6 * 3600, past), now + config.EPG_DAYS * 86400)
     try:
         path, tmp = fetch(src["url"])
         chans, progs = {}, 0
@@ -327,7 +335,12 @@ def refresh_epg(epg_id):
             c.executemany("INSERT OR REPLACE INTO epg_channels(source_id, xml_id, display_name, icon, match_key) VALUES(?,?,?,?,?)",
                           [(epg_id, x, (d["names"] or [x])[0], d["icon"],
                             "\n".join(dict.fromkeys(matching.key(n) for n in (d["names"] or [x])))) for x, d in chans.items()])
-            c.execute("DELETE FROM programmes WHERE source_id=?", (epg_id,))
+            if past:
+                # catch-up: shows older than the new file stay (most guide files hold only a day or so of the past)
+                first = c.execute("SELECT MIN(start) FROM programmes_stage WHERE source_id=?", (epg_id,)).fetchone()[0] or now
+                c.execute("DELETE FROM programmes WHERE source_id=? AND (stop>? OR stop<?)", (epg_id, first, now - past))
+            else:
+                c.execute("DELETE FROM programmes WHERE source_id=?", (epg_id,))
             c.execute("INSERT INTO programmes SELECT * FROM programmes_stage WHERE source_id=?", (epg_id,))
             c.execute("DELETE FROM programmes_stage WHERE source_id=?", (epg_id,))
             # automatic matches to this guide are redone; hand-picked ones stay

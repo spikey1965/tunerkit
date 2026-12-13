@@ -202,3 +202,63 @@ document.querySelectorAll("select.country-pick").forEach(sel => sel.addEventList
   window.addEventListener("resize", function () { closeAll(); });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeAll(); });
 })();
+
+// 0.5.1 home screen app: service worker (offline page only) + "Get the app" with the steps for this device
+if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
+(() => {
+  const btn = document.getElementById("getApp"), dlg = document.getElementById("appDlg"), box = document.getElementById("appDlgB");
+  if (!btn || !dlg || !dlg.showModal) return;
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const android = /Android/.test(ua), mac = /Macintosh/.test(ua) && !ios;
+  const safari = /Safari/.test(ua) && !/Chrome|Chromium|CriOS|Edg|FxiOS|Firefox/.test(ua);
+  const firefox = /Firefox|FxiOS/.test(ua), edge = /Edg\//.test(ua);
+  const inApp = matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: window-controls-overlay)").matches || navigator.standalone === true;
+  if (inApp) return;                         // already opened as the app: no button
+  let prompt = null;
+  btn.hidden = false;
+  addEventListener("beforeinstallprompt", e => { e.preventDefault(); prompt = e; });
+  addEventListener("appinstalled", () => { btn.hidden = true; prompt = null; if (dlg.open) dlg.close(); });
+  const SHARE = '<svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18" style="vertical-align:-3px"><path d="M12 3v12M8 7l4-4 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 11H5v10h14V11h-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
+  const head = '<h2 id="appDlgT"><img src="/static/pwa/icon-192.png" alt="">Tunerkit as an app</h2><p>Put it on your home screen or desktop. It opens full screen in its own window, with its own icon, straight to the TV Guide.</p>';
+  const foot = '<p class="note">It works wherever this page works: at home, or away through your VPN. Signed out? Sign in once inside the app.</p><div class="acts"><button type="button" id="appClose">Close</button></div>';
+  function body() {
+    if (prompt) return head + '<div class="acts"><button type="button" class="primary" id="appGo">Install Tunerkit</button></div>' + foot;
+    if (ios) return head + `<ol><li>Tap <b>Share</b> ${SHARE} (at the bottom on an iPhone, at the top on an iPad).</li><li>Scroll down and tap <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b>.</li></ol>` +
+      (safari ? "" : '<p class="note">In Chrome or another browser on iPhone, the Share button is in the address bar or the menu.</p>') + foot;
+    if (!isSecureContext) return head + '<p>Your browser only installs apps from an <b>https://</b> address, and this page is plain http.</p><ul>' +
+      '<li><b>Chrome or Edge:</b> menu <b>⋮</b> → <b>Cast, save and share</b> → <b>Create shortcut</b> (Edge: <b>Apps</b> → <b>Install this site as an app</b>), and tick <b>Open as window</b>.</li>' +
+      '<li><b>iPhone and iPad</b> can add it to the home screen from http too: Share → Add to Home Screen.</li>' +
+      '<li>For the full app everywhere, open Tunerkit through HTTPS, for example behind a reverse proxy.</li></ul>' + foot;
+    if (android) return head + '<ol><li>Open the browser menu <b>⋮</b>.</li><li>Tap <b>Install app</b> or <b>Add to Home screen</b>.</li></ol>' + foot;
+    if (mac && safari) return head + '<ol><li>In Safari, open the <b>File</b> menu.</li><li>Choose <b>Add to Dock</b>.</li></ol>' + foot;
+    if (firefox) return head + '<p>Firefox on a computer can’t install web apps. Open Tunerkit in <b>Chrome</b> or <b>Edge</b> and press this button again.</p>' + foot;
+    return head + (edge ? '<ol><li>Click the <b>app icon</b> at the right of the address bar,</li><li>or open the menu <b>…</b> → <b>Apps</b> → <b>Install this site as an app</b>.</li></ol>'
+                        : '<ol><li>Click the <b>install icon</b> at the right of the address bar,</li><li>or open the menu <b>⋮</b> → <b>Cast, save and share</b> → <b>Install page as app</b>.</li></ol>') + foot;
+  }
+  btn.addEventListener("click", () => {
+    box.innerHTML = body();
+    const go = document.getElementById("appGo");
+    if (go) go.addEventListener("click", async () => {
+      const p = prompt; prompt = null; dlg.close();
+      try { await p.prompt(); const r = await p.userChoice; if (r && r.outcome === "accepted") btn.hidden = true; } catch (e) { /* closed */ }
+    });
+    document.getElementById("appClose").addEventListener("click", () => dlg.close());
+    dlg.showModal();
+  });
+  dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
+})();
+
+// 0.5.1 catch-up player: past shows from the provider's archive
+(() => {
+  const v = document.getElementById("cu-player");
+  if (!v) return;
+  const msg = document.getElementById("cu-msg"), pos = document.getElementById("cu-pos");
+  const say = (t, bad) => { msg.textContent = t; msg.className = "small " + (bad ? "bad" : "mut"); };
+  v.addEventListener("playing", () => say(""));
+  v.addEventListener("waiting", () => say("Buffering…"));
+  v.addEventListener("error", () => say("Your provider didn't send this show. It may be older than its catch-up keeps, or this channel isn't archived after all.", true));
+  const o = +(pos && pos.dataset.o || 0), len = +(pos && pos.dataset.len || 0);
+  v.addEventListener("timeupdate", () => { if (pos) pos.textContent = `${o + Math.floor(v.currentTime / 60)} of ${len} min`; });
+  v.src = v.dataset.src;
+  v.play().catch(() => { v.muted = true; v.play().catch(() => say("Press play to start.")); });
+})();
