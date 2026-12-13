@@ -3,12 +3,14 @@
   --bg:#f3f5f8;--card:#fff;--card2:#f8f9fb;--fg:#18202b;--mut:#5f6b79;--line:#e0e5eb;--line2:#cfd6de;
   --acc:#2f6fed;--acc-fg:#fff;--acc-soft:#e8efff;--ok:#18803a;--bad:#d03b31;--warn:#9a6700;--star:#e3a008;
   --top:#0f1b33;--top-fg:#e9eef7;--top-mut:#9fb0cc;--top-line:#22324f;
+  --tip-bg:#111827;--tip-fg:#f3f4f6;--tip-line:#111827;--sugg-bg:#fffbeb;--sugg-line:#fde68a;--intro-bg:#eff6ff;--intro-line:#93c5fd;
   --r:12px;--r-sm:8px;--shadow:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.06);
 }
 @media (prefers-color-scheme:dark){:root{
   --bg:#0c1117;--card:#141a22;--card2:#10161d;--fg:#e6ebf1;--mut:#93a0ae;--line:#232c37;--line2:#2f3a47;
   --acc:#5b8cff;--acc-fg:#fff;--acc-soft:#1a2740;--ok:#3fb950;--bad:#f0605a;--warn:#d29922;
   --top:#0a1222;--top-line:#1a2740;--shadow:none;
+  --tip-bg:#2a3441;--tip-fg:#f3f6fa;--tip-line:#46546a;--sugg-bg:#231f12;--sugg-line:#5b4a1c;--intro-bg:#131d2e;--intro-line:#3b5d9a;
 }}
 *{box-sizing:border-box}
 html,body{height:100%}
@@ -233,19 +235,19 @@ main button.ghost:hover, main .btn.ghost:hover { color: var(--fg); background: v
 
 /* info bubbles, tips and page intros */
 .tip { position:relative; display:inline-block; vertical-align:middle; margin-left:2px; }
-.tip-btn { width:18px; height:18px; min-height:0; padding:0; border-radius:50%; border:1px solid #9aa4b2; background:transparent; color:#5b6472;
+.tip-btn { width:18px; height:18px; min-height:0; padding:0; border-radius:50%; border:1px solid var(--mut); background:transparent; color:var(--mut);
   font:italic 700 11px/16px Georgia, serif; text-align:center; cursor:pointer; display:inline-block; }
-.tip-btn:hover, .tip-btn[aria-expanded="true"] { background:#2563eb; border-color:#2563eb; color:#fff; }
+.tip-btn:hover, .tip-btn[aria-expanded="true"] { background:var(--acc); border-color:var(--acc); color:#fff; }
 .lbl { display:inline; }
 .tip-box { position:fixed; z-index:50; top:0; left:0; width:max-content; max-width:min(300px, 80vw); padding:9px 11px; border-radius:9px;
-  background:#111827; color:#f3f4f6; font:400 13px/1.45 system-ui, sans-serif; text-align:left; white-space:normal; box-shadow:0 6px 20px #0004; }
-.tip-box::before { content:""; position:absolute; top:-6px; left:var(--ax, 12px); margin-left:-6px; border:6px solid transparent; border-top:0; border-bottom-color:#111827; }
-.tip-box.up::before { top:auto; bottom:-6px; border-bottom:0; border-top:6px solid #111827; }
-.intro { display:flex; gap:10px; align-items:center; justify-content:space-between; color:#5b6472; font-size:.92rem; margin:0 0 12px;
-  padding:8px 12px; border-left:3px solid #93c5fd; background:#eff6ff; border-radius:0 8px 8px 0; }
-.sugg { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:10px 12px; margin:0 0 10px; border:1px solid #fde68a; background:#fffbeb; border-radius:10px; }
+  background:var(--tip-bg); color:var(--tip-fg); border:1px solid var(--tip-line); font:400 13px/1.45 system-ui, sans-serif; text-align:left; white-space:normal; box-shadow:0 6px 20px #0004; }
+.tip-box::before { content:""; position:absolute; top:-6px; left:var(--ax, 12px); margin-left:-6px; border:6px solid transparent; border-top:0; border-bottom-color:var(--tip-line); }
+.tip-box.up::before { top:auto; bottom:-6px; border-bottom:0; border-top:6px solid var(--tip-line); }
+.intro { display:flex; gap:10px; align-items:center; justify-content:space-between; color:var(--mut); font-size:.92rem; margin:0 0 12px;
+  padding:8px 12px; border-left:3px solid var(--intro-line); background:var(--intro-bg); border-radius:0 8px 8px 0; }
+.sugg { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:10px 12px; margin:0 0 10px; border:1px solid var(--sugg-line); background:var(--sugg-bg); color:var(--fg); border-radius:10px; }
 .sugg-t { flex:1 1 260px; } .sugg-i { font-size:1.1rem; } .sugg .btn { white-space:nowrap; }
 .ghost.small, button.small { font-size:.8rem; padding:3px 8px; min-height:0; }
 .tips-h { margin-top:4px; }
 @media (max-width:640px) { .intro { flex-direction:column; align-items:flex-start; } }
-.more-tips { margin:0 0 14px; } .more-tips summary { cursor:pointer; color:#2563eb; margin-bottom:8px; }
+.more-tips { margin:0 0 14px; } .more-tips summary { cursor:pointer; color:var(--acc); margin-bottom:8px; }

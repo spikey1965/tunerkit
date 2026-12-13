@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.3 (beta)
+- Fixed: in dark mode the tips, page intros and ⓘ help bubbles were hard or impossible to read (light text on pale backgrounds). They now follow the page's light and dark colours.
+
 ## 0.4.2 (beta)
 - Help bubbles: an ⓘ next to settings that aren't obvious (connection limits, tuners, Plex-friendly audio, audio language, numbering, line-up choices, guide refresh, remux, API keys and more). Tap it for a short explanation. On phones it stays on screen; it closes when you tap elsewhere or press Escape.
 - Tips (💡): Tunerkit looks at how it's set up and suggests the next step, with a button that goes straight to the fix. For example: no connection limit set, no guide or channels without one, no channel numbers, missing logos, channels failing to play, more Plex tuners than your provider allows, Plex-friendly audio off, too many channels for Plex's guide, Jellyfin or Emby not set up yet, no recent backup. The Dashboard lists them and each page shows its own. Hide any you don't want.
