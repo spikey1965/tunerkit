@@ -1,5 +1,4 @@
 """0.5.3: save a past show from catch-up into Recordings (fetched from the provider's archive by ffmpeg)."""
-import asyncio
 import http.server
 import threading
 import time
@@ -8,10 +7,16 @@ from tunerkit import config, db, main, recorder, vod
 from test_catchup_051 import cu, ts_bytes  # noqa: F401  (fixtures)
 
 
-def _run(rec):
-    """Run one save here, and keep the app's own recorder loop (running in the test client) off it."""
-    recorder.running[rec["id"]] = None
-    asyncio.run(recorder.record(rec))
+def _run(rec, secs=40):
+    """The app's own recorder loop (running in the test client) does the save; wait until it has finished."""
+    t = time.monotonic()
+    while time.monotonic() - t < secs:
+        with db.conn() as c:
+            if c.execute("SELECT status FROM recordings WHERE id=?", (rec["id"],)).fetchone()[0] in ("done", "failed"):
+                break
+        time.sleep(0.2)
+    while rec["id"] in recorder.running and time.monotonic() - t < secs:   # its clean-up has run too
+        time.sleep(0.1)
 
 
 def _archive_server(payload, hits, hang=0):
@@ -124,3 +129,32 @@ def test_provider_stalls(cu, ts_bytes, tmp_path, monkeypatch):
         assert vod.usage.count(sid) == 0
     finally:
         srv.shutdown()
+
+
+def test_save_starts_straight_away(cu, ts_bytes, tmp_path, monkeypatch):
+    cl, ids, hour, asked, sid, eid, g = cu
+    monkeypatch.setattr(config, "RECORDINGS", tmp_path / "rec")
+    srv = _archive_server(ts_bytes * 8, [])
+    try:
+        with db.conn() as c:
+            c.execute("UPDATE streams SET catchup='default', catchup_src=? WHERE catchup!=''",
+                      (f"http://127.0.0.1:{srv.server_address[1]}/a.ts?s={{utc}}",))
+        time.sleep(3.5)                                   # past the loop's first wait, so the next tick is up to 10 s away
+        cid, past = ids["Archive One"], hour - 5 * 3600
+        t = time.monotonic()
+        cl.post(f"/catchup/{cid}/{past}/save", follow_redirects=False)
+        while time.monotonic() - t < 5:
+            with db.conn() as c:
+                st = c.execute("SELECT status FROM recordings WHERE channel_id=? AND start=?", (cid, past)).fetchone()[0]
+            if st != "scheduled":
+                break
+            time.sleep(0.1)
+        assert st != "scheduled" and time.monotonic() - t < 3
+        with db.conn() as c:
+            _run(dict(c.execute("SELECT * FROM recordings WHERE channel_id=? AND start=?", (cid, past)).fetchone()))
+    finally:
+        srv.shutdown()
+
+
+def test_poke_without_a_loop():
+    recorder.poke()                                      # nothing running: does nothing, raises nothing

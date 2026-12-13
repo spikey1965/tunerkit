@@ -15,6 +15,8 @@ RETRY = 30
 STALL_IO = 60         # seconds: ffmpeg gives up on a provider that sends nothing
 STALL_KILL = 180      # seconds: a catch-up save whose file stops growing is ended
 running = {}          # recording id -> task
+_loop = None          # the event loop the recorder runs in, and its wake-up signal
+_wake = None
 
 
 def enabled():
@@ -38,7 +40,19 @@ def _due(c, now):
                                           AND start-?<=? ORDER BY start""", (config.REC_BEFORE, now))]
 
 
+def poke():
+    """Look for due recordings now instead of at the next tick (after a booking or a catch-up save).
+    Safe to call from any thread."""
+    if _loop is not None and _wake is not None:
+        try:
+            _loop.call_soon_threadsafe(_wake.set)
+        except RuntimeError:            # the loop has closed
+            pass
+
+
 async def loop():
+    global _loop, _wake
+    _loop, _wake = asyncio.get_running_loop(), asyncio.Event()
     await asyncio.sleep(3)
     last_rules = 0
     while True:
@@ -55,7 +69,11 @@ async def loop():
                         running[rec["id"]] = asyncio.create_task(record(rec))
         except Exception:
             log.exception("recorder")
-        await asyncio.sleep(10)
+        try:
+            await asyncio.wait_for(_wake.wait(), 10)
+        except asyncio.TimeoutError:
+            pass
+        _wake.clear()
 
 
 def _alert_failed(rec, why):

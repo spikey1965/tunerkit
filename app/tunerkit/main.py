@@ -2372,6 +2372,8 @@ def recording_add(request: Request, channel_id: int = Form(...), start: int = Fo
             msg = f"Recording every '{p['title']}' on {ch['name']}: {n + (1 if booked else 0)} booked so far."
         else:
             msg = "Booked." if tvguide.schedule(c, ch, p, owner=owner) else "That one is already booked."
+        if p["start"] - config.REC_BEFORE <= int(time.time()):
+            recorder.poke()                          # already on: start now, not at the next tick
         clash = tvguide.clashes(c)
         mine = [v for rid, v in clash.items()
                 if c.execute("SELECT 1 FROM recordings WHERE id=? AND channel_id=? AND (start=? OR rule_id IS NOT NULL)",
@@ -3027,6 +3029,7 @@ def catchup_save(request: Request, cid: int, start: int):
                                             owner, catchup) VALUES(?,?,?,?,?,?,?,?,?,?,1)""",
                   (cid, ch["name"], p["title"] or ch["name"], p["sub_title"] or "", p["episode"] or "", p["descr"] or "",
                    p["start"], p["stop"], now, _user(request) or None))
+    recorder.poke()
     return back("/recordings", f"Saving '{p['title']}' from catch-up. It uses one of your provider's connections "
                                "until it's done, which is often quicker than the show's length.")
 
