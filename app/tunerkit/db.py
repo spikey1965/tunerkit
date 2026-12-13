@@ -352,6 +352,9 @@ def init():
             if "owner" not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
                 c.execute(f"ALTER TABLE {table} ADD COLUMN owner TEXT")
                 c.commit()
+        if "catchup" not in {r[1] for r in c.execute("PRAGMA table_info(recordings)")}:   # saved from catch-up (0.5.3)
+            c.execute("ALTER TABLE recordings ADD COLUMN catchup INTEGER NOT NULL DEFAULT 0")
+            c.commit()
         for table in ("vod_titles", "vod_episodes"):     # file sizes, for the Plex share (0.4.4)
             if "size" not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
                 c.execute(f"ALTER TABLE {table} ADD COLUMN size INTEGER")

@@ -258,7 +258,7 @@ XTREAM_STREAM = re.compile(r"^/((live/[^/]+/[^/]+|timeshift/[^/]+/[^/]+/\d+/[^/]
 VIEWER_GET = (re.compile(r"^/guide(/show|/search)?$"), re.compile(r"^/watch(/\d+(/audio|/live\.mp4)?)?$"),
               re.compile(r"^/catchup/\d+(/\d+\.mp4)?$"),
               re.compile(r"^/recordings$"), re.compile(r"^/account$"))
-VIEWER_POST = (re.compile(r"^/guide/fav$"), re.compile(r"^/recordings/add$"), re.compile(r"^/recordings/\d+/(cancel|delete)$"),
+VIEWER_POST = (re.compile(r"^/guide/fav$"), re.compile(r"^/recordings/add$"), re.compile(r"^/catchup/\d+/\d+/save$"), re.compile(r"^/recordings/\d+/(cancel|delete)$"),
                re.compile(r"^/recordings/rules/\d+/delete$"), re.compile(r"^/logout$"),
                re.compile(r"^/account/(password|app-password)$"))
 VIEWER_VOD = (re.compile(r"^/(films|series)(/\d+)?$"), re.compile(r"^/vod/play/[a-z]+/\d+$"),
@@ -2996,8 +2996,39 @@ def catchup_page(request: Request, cid: int, s: int = 0, o: int = 0):
         return back(f"/guide/show?c={cid}&s={s}", "This show can't be played again: it's outside the channel's catch-up.")
     length = max(1, (min(p["stop"], now) - p["start"]) // 60)
     o = max(0, min(o, length - 1))
-    return page(request, "catchup.html", ch=ch, prog=p, now=now, o=o, length=length, live=p["stop"] > now,
+    return page(request, "catchup.html", ch=ch, prog=p, now=now, o=o, length=length, live=p["stop"] > now, rec_on=recorder.enabled(),
                 src=f"/catchup/{cid}/{p['start']}.mp4?o={o}")
+
+
+@app.post("/catchup/{cid:int}/{start:int}/save")
+def catchup_save(request: Request, cid: int, start: int):
+    """Save a past show from the provider's archive into Recordings, like a recording made at the time."""
+    here = f"/catchup/{cid}?s={start}"
+    if not recorder.enabled():
+        return back(here, "Saving is switched off: no recordings folder is set up (TK_RECORDINGS).")
+    now = int(time.time())
+    with db.conn() as c:
+        _in_scope(c, request, cid)
+        ch = _channel(c, cid)
+        p = _cu_show(c, cid, start)
+        days = catchup.days_by_channel(c, {cid}).get(cid, 0)
+        if not p:
+            raise HTTPException(404, "that show is no longer in the guide")
+        if not catchup.available(days, p["start"], now):
+            return back(here, "This show is outside the channel's catch-up, so it can't be saved.")
+        if p["stop"] > now:
+            return back(here, "This show is still on. Save it once it has finished, or record it from the TV Guide.")
+        old = c.execute("SELECT id, status FROM recordings WHERE channel_id=? AND start=?", (cid, p["start"])).fetchone()
+        if old and old["status"] in ("scheduled", "recording", "done"):
+            return back("/recordings", "That show is already in Recordings.")
+        if old:
+            c.execute("DELETE FROM recordings WHERE id=?", (old["id"],))      # a failed or cancelled try: start again
+        c.execute("""INSERT INTO recordings(channel_id, channel_name, title, sub_title, episode, descr, start, stop, created,
+                                            owner, catchup) VALUES(?,?,?,?,?,?,?,?,?,?,1)""",
+                  (cid, ch["name"], p["title"] or ch["name"], p["sub_title"] or "", p["episode"] or "", p["descr"] or "",
+                   p["start"], p["stop"], now, _user(request) or None))
+    return back("/recordings", f"Saving '{p['title']}' from catch-up. It uses one of your provider's connections "
+                               "until it's done, which is often quicker than the show's length.")
 
 
 @app.get("/catchup/{cid:int}/{start:int}.mp4")

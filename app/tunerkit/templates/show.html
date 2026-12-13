@@ -9,7 +9,7 @@
 {% if prog.descr %}<p>{{ prog.descr }}</p>{% endif %}
 <div class="row">
 {% if live %}<a class="btn" href="/watch/{{ ch.id }}">▶ Watch now</a>{% elif not catchup_ok %}<a class="btn" href="/watch/{{ ch.id }}">▶ Watch {{ ch.name }}</a>{% endif %}
-{% if catchup_ok %}<a class="btn primary" href="/catchup/{{ ch.id }}?s={{ prog.start }}" title="Played from your provider's archive">↺ Watch {{ 'from the start' if live else 'again' }}</a>{% endif %}
+{% if catchup_ok %}<a class="btn primary" href="/catchup/{{ ch.id }}?s={{ prog.start }}" title="Played from your provider's archive">↺ Watch {{ 'from the start' if live else 'again' }}</a>{% if not live and rec_on %}<form method="post" action="/catchup/{{ ch.id }}/{{ prog.start }}/save" class="inline"><button title="Keep it in your recordings folder, where Plex and Jellyfin find it">⬇ Save to Recordings</button></form>{% endif %}{% endif %}
 {% if rec_on and prog.stop > now %}
 {% if booked and booked.status in ('scheduled','recording') %}<span class="pill on">● {{ 'Recording now' if booked.status == 'recording' else 'Booked' }}</span> <a href="/recordings">Recordings</a>
 {% else %}<form method="post" action="/recordings/add" class="inline"><input type="hidden" name="channel_id" value="{{ ch.id }}"><input type="hidden" name="start" value="{{ prog.start }}"><input type="hidden" name="back_to" value="/guide/show?c={{ ch.id }}&s={{ prog.start }}"><button class="primary">● Record this</button></form>{% endif %}

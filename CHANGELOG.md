@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3 (beta)
+- Save a past show. A finished show with catch-up gets ⬇ Save to Recordings on its page and in the catch-up player. Tunerkit fetches it from the provider's archive into the recordings folder, named like any other recording, so Plex, Jellyfin and Emby pick it up. It is marked ↺ catch-up on the Recordings page. It uses one of the source's connections while it copies (and waits for one if they're all busy), which is often quicker than the show's length when the provider sends faster than real time. Viewer accounts can save too, into their own recordings. If Tunerkit restarts part way, the save starts again.
+- If the provider stops sending part way through a save, Tunerkit gives up after a few minutes instead of waiting for ever: the file is kept and marked as possibly short, with a note on how to try again.
+
 ## 0.5.2 (beta)
 - Films and series over the Xtream login. TiviMate, IPTV Smarters and similar apps now get Tunerkit's films and series too (get_vod_categories, get_vod_streams, get_vod_info, get_series_categories, get_series, get_series_info, and /movie/ and /series/ addresses), for admins and for viewers allowed Films and Series. Each title is listed once, from switched-on sources, and plays through the same proxy as the browser: it uses one of the source's connections and supports seeking. The Account page says when an account's app gets them.
 - Films and episodes give their connection back on every exit, also when a player asks for a file and leaves before it starts (the same fix as catch-up in 0.5.1).

@@ -150,6 +150,20 @@ def stream_for(c, channel_id, start, now=None):
            ORDER BY cs.priority LIMIT 1""", (channel_id, start, now, MAX_DAYS)).fetchone()
 
 
+def target(c, channel_id, start, stop, now=None):
+    """(stream row, provider address) for a past show on this channel, or (None, '')."""
+    import json
+    now = int(now or time.time())
+    st = stream_for(c, channel_id, start, now)
+    if not st:
+        return None, ""
+    try:
+        tz = (json.loads(st["source_info"]) or {}).get("timezone", "") if st["source_info"] else ""
+    except ValueError:
+        tz = ""
+    return st, url_for(st, start, stop, now, tz)
+
+
 def available(days, start, now=None):
     """Can a show that started at `start` be played again (it has started, and is inside the archive)?"""
     now = int(now or time.time())

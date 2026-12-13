@@ -6,7 +6,7 @@
 
 Tunerkit sits between your TV sources and everything that plays them. Add an HDHomeRun tuner or an M3U playlist once, choose the channels, and Tunerkit gives every app the same tidy channel list with a guide.
 
-> **Beta (0.5.2).** Tested in Docker on Debian 13 and TrueNAS with Plex (as a tuner and through the Plex share) and Jellyfin 12.4, with an HDHomeRun CONNECT DUO's Freeview channel list, and with an Xtream Codes login's catalogue of about 19,000 films and 4,000 series. Please report anything that goes wrong.
+> **Beta (0.5.3).** Tested in Docker on Debian 13 and TrueNAS with Plex (as a tuner and through the Plex share) and Jellyfin 12.4, with an HDHomeRun CONNECT DUO's Freeview channel list, and with an Xtream Codes login's catalogue of about 19,000 films and 4,000 series. Please report anything that goes wrong.
 
 ## What it does
 
@@ -18,7 +18,7 @@ Tunerkit sits between your TV sources and everything that plays them. Add an HDH
 - A separate channel list for each server, with its own numbers and private addresses.
 - Accounts: add people as admins or viewers. A viewer gets the TV guide, the player and their own recordings (and films and series if you allow it) for the channels of one server's list, and nothing else.
 - An Xtream Codes login for apps like TiviMate and IPTV Smarters. Each account makes its own app password and gets its own channel list and guide, plus films and series if you allow it.
-- Catch-up (beta): when your IPTV provider keeps an archive of a channel, shows you missed play again from the TV guide, and in Xtream apps such as TiviMate. Read from Xtream logins and from playlists with catchup tags.
+- Catch-up (beta): when your IPTV provider keeps an archive of a channel, shows you missed play again from the TV guide, and in Xtream apps such as TiviMate. You can also save a finished show to Recordings, where Plex and Jellyfin find it. Read from Xtream logins and from playlists with catchup tags.
 - An app for your phone or computer: Get the app puts Tunerkit on your home screen or desktop, opening straight to the TV guide (needs an https:// address).
 - Transcoding, if you want it: a server can get its channels as 1080p, 720p or 480p H.264 with AAC stereo sound, for weak players or slow links. On the CPU, or on an Intel, AMD or NVIDIA graphics chip.
 - Quick setup: after you create your login, five short steps take you through your IPTV (Xtream login or M3U link), the TV guide, which channel groups to switch on, your media server, and channel numbers. Every step can be skipped.
@@ -149,7 +149,9 @@ Catch-up needs a provider that keeps an archive, and most don't for every channe
 - **Xtream logins:** the channels the provider marks with `tv_archive`, and for how many days.
 - **M3U playlists:** `catchup`, `catchup-source` and `catchup-days` on each `#EXTINF` line or on the `#EXTM3U` line (modes `default`, `append`, `shift`, `flussonic`, `xc`; placeholders such as `{utc}`, `{utcend}`, `{duration}`, `{offset}`, `{Y}{m}{d}{H}{M}` and `${start}`).
 
-**Sources** shows how many streams have catch-up. A past show then gets a ↺ in the TV Guide and **Watch again** on its page, and the player has **Missed the start?** for the show that's on now. Tunerkit records nothing itself: playing a past show uses one of the source's connections, like a live channel. While a channel has catch-up, the guide keeps its past listings for that many days (up to 14) instead of 6 hours.
+**Sources** shows how many streams have catch-up. A past show then gets a ↺ in the TV Guide and **Watch again** on its page, and the player has **Missed the start?** for the show that's on now. Playing a past show uses one of the source's connections, like a live channel. While a channel has catch-up, the guide keeps its past listings for that many days (up to 14) instead of 6 hours.
+
+A finished show also gets **⬇ Save to Recordings**. Tunerkit copies it from the provider's archive into your recordings folder (`TK_RECORDINGS`), named like any recording, so Plex, Jellyfin and Emby pick it up. It uses one connection while it copies, which is usually quicker than watching it, and shows on the Recordings page marked ↺ catch-up.
 
 Catch-up plays in the browser and in Xtream apps such as TiviMate. Plex, Jellyfin and Emby don't get it: their tuner and playlist outputs have no way to ask for the past. So far it has only been tested against a test archive, not a real provider. If it doesn't work with yours, or past shows start at the wrong hour, please open an issue.
 

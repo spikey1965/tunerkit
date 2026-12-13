@@ -9,7 +9,7 @@
 <span class="small mut" id="cu-pos" data-o="{{ o }}" data-len="{{ length }}">From {{ o }} min</span>
 <a class="btn" href="/catchup/{{ ch.id }}?s={{ prog.start }}&o={{ [o + 10, length - 1]|min }}" title="Go forward 10 minutes">10 min ⟳</a>
 {% if o %}<a class="btn" href="/catchup/{{ ch.id }}?s={{ prog.start }}">↺ From the start</a>{% endif %}
-{% if live %}<a class="btn primary" href="/watch/{{ ch.id }}">● Go live</a>{% endif %}
+{% if live %}<a class="btn primary" href="/watch/{{ ch.id }}">● Go live</a>{% elif rec_on %}<form method="post" action="/catchup/{{ ch.id }}/{{ prog.start }}/save" class="inline"><button title="Keep it in your recordings folder, where Plex and Jellyfin find it">⬇ Save to Recordings</button></form>{% endif %}
 </div>
 {% if prog.descr %}<p class="mut" style="max-width:80ch">{{ prog.descr }}</p>{% endif %}
 <p class="small mut">Catch-up comes from your provider's archive and uses one of its connections while it plays. Use the buttons to skip: the player can't seek in a stream it's still receiving.</p>
