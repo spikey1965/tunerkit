@@ -49,11 +49,11 @@ It isn't a source of channels. You bring your own: an HDHomeRun or other network
 
 | Watch | Server addresses |
 |---|---|
-| <img src="assets/screenshot-watch.png" width="440" alt="Watching a channel"> | <img src="assets/screenshot-servers.png" width="440" alt="A server's tuner and guide addresses"> |
+| <img src="assets/screenshot-watch.png" width="440" alt="Watching ITV1 in the browser, with what's on now and next"> | <img src="assets/screenshot-servers.png" width="440" alt="A server's tuner and guide addresses"> |
 
 <img src="assets/screenshot-recordings.png" width="900" alt="The Recordings page: a film recording from BBC One, two more shows booked">
 
-The TV guide shows UK Freeview from an HDHomeRun on an aerial (one channel name shortened). The Recordings page shows BBC One. The other screenshots use Blender's free open movies (CC-BY) as demo channels. Tunerkit comes with no channels; channel names and logos belong to their owners.
+The TV guide shows UK Freeview from an HDHomeRun on an aerial (one channel name shortened). The Watch page shows ITV1 and the Recordings page BBC One. Tunerkit comes with no channels; channel names, logos and programmes belong to their owners.
 
 ## Install (Docker Compose)
 
