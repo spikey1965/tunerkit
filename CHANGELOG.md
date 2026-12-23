@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.6 (beta)
+- Freeview's ordinary (SD) channels, and other MPEG-2 channels, now show a picture in Tunerkit's own player. Browsers can't show MPEG-2, so these channels had sound only. Tunerkit converts them while you watch. Each one counts towards "Transcodes at once" in Settings; H.264 channels are passed through as before.
+- Channel line-ups take a full UK postcode. Only the first half ("SW1A") found anything before; now "SW1A 1AA" works too.
+- An HDHomeRun added by its .local name plays. The box gives its streams a second .local name that Docker often can't look up, so Tunerkit uses the address you typed.
+
 ## 0.5.5 (beta)
 - HDHomeRun channels find their TV guide. The box writes the number in front of each name ("1 BBC ONE"), so names didn't match a guide. Tunerkit now takes the number off the name and keeps it as the channel number. Channels you already have are corrected at the next refresh of the source; names you chose yourself stay as they are.
 - New HDHomeRun sources: a channel's SD and HD versions with the same name become one channel, with the second as its backup, as with any other playlist. Channels you already have aren't merged.

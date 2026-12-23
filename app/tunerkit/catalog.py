@@ -74,6 +74,7 @@ def refresh_source(source_id):
                 with xmltv.open_maybe_gzip(path) as raw:
                     text = io.TextIOWrapper(raw, encoding="utf-8", errors="replace")
                     entries = list(m3u.with_ext_ids(m3u.parse(text)))
+                m3u.reachable(entries, src["url"])
             finally:
                 if tmp:
                     path.unlink(missing_ok=True)

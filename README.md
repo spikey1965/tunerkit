@@ -8,7 +8,7 @@
 
 Tunerkit sits between your TV sources and everything that plays them. Add an HDHomeRun tuner or an M3U playlist once, choose the channels, and Tunerkit gives every app the same tidy channel list with a guide.
 
-> **Beta (0.5.5).** Tested in Docker on Debian 13 and TrueNAS with Plex (as a tuner and through the Plex share) and Jellyfin 12.4, with an HDHomeRun CONNECT DUO on UK Freeview, and with an Xtream Codes login's catalogue of about 19,000 films and 4,000 series. Please report anything that goes wrong.
+> **Beta (0.5.6).** Tested in Docker on Debian 13 and TrueNAS with Plex (as a tuner and through the Plex share) and Jellyfin 12.4, with an HDHomeRun CONNECT DUO on UK Freeview, and with an Xtream Codes login's catalogue of about 19,000 films and 4,000 series. Please report anything that goes wrong.
 
 ## What it does
 
@@ -53,7 +53,7 @@ It isn't a source of channels. You bring your own: an HDHomeRun or other network
 
 <img src="assets/screenshot-recordings.png" width="900" alt="The Recordings page: a film recording from BBC One, two more shows booked">
 
-The TV guide shows UK Freeview from an HDHomeRun on an aerial (one channel name shortened). The Watch page shows ITV1 and the Recordings page BBC One. Tunerkit comes with no channels; channel names, logos and programmes belong to their owners.
+The TV guide and the Recordings page show UK Freeview from an HDHomeRun on an aerial (one channel name shortened). The Watch page shows ITV1. Tunerkit comes with no channels; channel names, logos and programmes belong to their owners.
 
 ## Install (Docker Compose)
 
@@ -165,7 +165,7 @@ Catch-up plays in the browser and in Xtream apps such as TiviMate. Plex, Jellyfi
 
 **Channels have no guide.** Open the channel and pick its guide entry by hand, or add an XMLTV source that covers it. The Dashboard links to every switched-on channel with no guide.
 
-**A channel won't play in the browser.** Browsers can't play every video format. Channels sent as HEVC (H.265) or MPEG-2 may only play in Plex, Jellyfin or VLC. Plex and Jellyfin convert them for you.
+**A channel won't play in the browser.** Browsers can't play every video format. Tunerkit converts MPEG-2 (ordinary Freeview channels) for you, up to the "Transcodes at once" limit in Settings. Channels sent as HEVC (H.265) may only play in Plex, Jellyfin or VLC. Plex and Jellyfin convert them for you.
 
 **How many people can watch at once?** As many as your source allows per channel. Everyone on the same channel shares one tuner or connection, even when one server gets it transcoded.
 

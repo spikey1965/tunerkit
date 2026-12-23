@@ -93,11 +93,18 @@ def plex_dvr_area():
     return "", ""
 
 
+def area(country, postcode):
+    """The postcode as Plex wants it. For the UK that's the first half only: "SW1A 1AA" finds nothing, "SW1A" does."""
+    pc = " ".join(postcode.split())
+    m = re.fullmatch(r"([A-Z]{1,2}[0-9][A-Z0-9]?) ?[0-9][A-Z]{2}", pc.upper()) if country == "gbr" else None
+    return m.group(1) if m else pc
+
+
 def find(country, postcode):
     """Line-ups Plex offers for a country and postcode: [(title, uri)]."""
     with _client() as c:
         key = next((k for code, _, k, _ in countries() if code == country and k), f"{country}/{EPG}/lineups")
-        mc = plex_get(c, f"/livetv/epg/countries/{key}", postalCode=postcode.strip() or example_postcode(country))
+        mc = plex_get(c, f"/livetv/epg/countries/{key}", postalCode=area(country, postcode) or example_postcode(country))
         return [(x.get("title", ""), x.get("uuid") or x.get("uri") or "") for x in mc.get("Lineup", []) if x.get("uuid") or x.get("uri")]
 
 

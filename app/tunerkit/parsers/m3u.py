@@ -1,5 +1,6 @@
 """Streaming M3U / M3U8 playlist parser (reads line by line, so 50k-entry playlists are fine)."""
 import re
+from urllib.parse import urlsplit
 
 from .. import catchup
 
@@ -68,6 +69,20 @@ def parse(lines):
                 entry.pop("_attrs", {}), line, head_attrs)
             yield entry
             info, group, opts = None, "", {}
+
+
+_HDHR_LOCAL = re.compile(r"^(https?://)hdhr-[0-9a-f]{8}\.local(?=[:/])", re.I)
+
+
+def reachable(entries, source_url):
+    """An HDHomeRun asked by a .local name answers with streams on a second one (hdhr-1234abcd.local) that a container often
+    can't look up: use the address that just worked."""
+    host = urlsplit(source_url).hostname if "://" in (source_url or "") else None
+    if host:
+        host = f"[{host}]" if ":" in host else host
+        for e in entries:
+            e["url"] = _HDHR_LOCAL.sub(lambda m: m.group(1) + host, e["url"])
+    return entries
 
 
 def with_ext_ids(entries):

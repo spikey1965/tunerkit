@@ -42,9 +42,48 @@ def _candidates(channel_id):
                WHERE cs.channel_id=? ORDER BY cs.priority, s.id""", (channel_id,))]
 
 
-def browser_args(a):
+def video_type(buf):
+    """The video stream type in an MPEG-TS buffer's programme table (1 and 2 = MPEG-1/2, 0x1b = H.264, 0x24 = HEVC), or None
+    if the table hasn't arrived yet. 0 = the table is there but has no video."""
+    n = len(buf)
+    o = next((i for i in range(min(188, n)) if i + 376 < n and buf[i] == buf[i + 188] == buf[i + 376] == 0x47), None)
+    if o is None:
+        return None
+    pmts, seen = set(), False
+    for _ in range(2):                                  # the first pass finds the table's PID, the second reads it
+        for i in range(o, n - 187, 188):
+            if buf[i] != 0x47 or not buf[i + 1] & 0x40 or not buf[i + 3] & 0x10:
+                continue
+            pid = (buf[i + 1] & 0x1f) << 8 | buf[i + 2]
+            if pid != 0 and pid not in pmts:
+                continue
+            q = i + 4 + (buf[i + 4] + 1 if buf[i + 3] & 0x20 else 0)
+            if q >= i + 187:
+                continue
+            q += buf[q] + 1
+            if q + 12 > i + 188:
+                continue
+            end = min(q + 3 + ((buf[q + 1] & 0x0f) << 8 | buf[q + 2]) - 4, i + 188)
+            if pid == 0 and buf[q] == 0:
+                for k in range(q + 8, end - 3, 4):
+                    if buf[k] << 8 | buf[k + 1]:        # programme 0 is the network table
+                        pmts.add((buf[k + 2] & 0x1f) << 8 | buf[k + 3])
+            elif pid and buf[q] == 2:
+                seen = True
+                k = q + 12 + ((buf[q + 10] & 0x0f) << 8 | buf[q + 11])
+                while k + 5 <= end:
+                    if buf[k] in (0x01, 0x02, 0x10, 0x1b, 0x24):
+                        return buf[k]
+                    k += 5 + ((buf[k + 3] & 0x0f) << 8 | buf[k + 4])
+    return 0 if seen else None
+
+
+def browser_args(a, convert=False):
     """Per-viewer ffmpeg for the browser: shared MPEG-TS in, fragmented MP4 out, audio track `a` as AAC stereo
-    (the shared stream keeps every track and its original audio)."""
+    (the shared stream keeps every track and its original audio). convert: re-encode the picture to H.264 too."""
+    if convert:
+        args = transcode.variant_args("1080", a)        # never makes it bigger: a 576-line channel stays 576
+        return args[:-2] + ["mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "1000000", "pipe:1"]
     return [config.FFMPEG, "-hide_banner", "-nostats", "-loglevel", "level+info", "-fflags", "+genpts+discardcorrupt",
             "-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0?", "-map", f"0:a:{int(a)}?",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000",
@@ -169,6 +208,7 @@ class Manager:
         self.sessions = {}
         self.client = None
         self.transport = None        # tests inject an httpx transport
+        self.browser_procs = set()   # ffmpegs converting MPEG-2 for a browser; they count as transcodes
         self._lock = asyncio.Lock()
 
     async def start(self):
@@ -215,7 +255,8 @@ class Manager:
         return out
 
     def transcodes(self):
-        return sum(1 for s in self.sessions.values() if not s.done and s.variant in transcode.PRESETS)
+        return (sum(1 for s in self.sessions.values() if not s.done and s.variant in transcode.PRESETS)
+                + sum(1 for p in self.browser_procs if p.returncode is None))
 
     @staticmethod
     def _key(channel_id, variant="", lang=""):
@@ -292,18 +333,48 @@ class Manager:
         else the first, converted to AAC stereo. Returns the async generator to stream; raises NoStream if ffmpeg
         can't start."""
         a = track if track is not None and 0 <= track < 32 else audio.pick(s.tracks, lang)
-        args = browser_args(a)
+        # Browsers can't show MPEG-2, which ordinary (SD) Freeview and many aerial channels use: look before passing it on
+        first, kind, until = bytearray(), None, time.monotonic() + 4
+        ended = False
+        while kind is None and len(first) < 2_000_000 and time.monotonic() < until:
+            try:
+                chunk = await asyncio.wait_for(q.get(), max(0.1, until - time.monotonic()))
+            except asyncio.TimeoutError:
+                break
+            except asyncio.CancelledError:
+                self.leave(s, q)
+                raise
+            if chunk is None:
+                ended = True
+                break
+            first += chunk
+            kind = video_type(first)
+        convert = kind in (0x01, 0x02)
+        if convert and self.transcodes() >= config.MAX_TRANSCODES:
+            self.leave(s, q)
+            raise NoStream("this channel has to be converted for a browser, and " + (
+                "transcoding is switched off in Settings" if config.MAX_TRANSCODES <= 0 else
+                f"all {config.MAX_TRANSCODES} transcodes are in use"))
         try:
+            args = await asyncio.to_thread(browser_args, a, convert)
             proc = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.PIPE,
                                                         stdout=asyncio.subprocess.PIPE,
                                                         stderr=asyncio.subprocess.PIPE)
-        except (FileNotFoundError, PermissionError):
+        except BaseException as e:
             self.leave(s, q)
-            raise NoStream("ffmpeg is not installed")
+            if isinstance(e, (FileNotFoundError, PermissionError)):
+                raise NoStream("ffmpeg is not installed")
+            raise
+        if convert:
+            self.browser_procs = {p for p in self.browser_procs if p.returncode is None} | {proc}
 
         async def writer():
             try:
-                while True:
+                if first:
+                    proc.stdin.write(bytes(first))
+                    first.clear()
+                    await proc.stdin.drain()
+                while not ended:
                     chunk = await q.get()
                     if chunk is None:
                         break
@@ -344,6 +415,7 @@ class Manager:
                 self.leave(s, q)
                 w.cancel()
                 d.cancel()
+                self.browser_procs.discard(proc)        # its place is free at once: the viewer may just be changing channel
                 if proc.returncode is None:
                     try:
                         proc.kill()

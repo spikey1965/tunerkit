@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-VERSION = "0.5.5"
+VERSION = "0.5.6"
 
 
 def _flag(name, default):
