@@ -8,7 +8,7 @@
 
 Tunerkit sits between your TV sources and everything that plays them. Add an HDHomeRun tuner or an M3U playlist once, choose the channels, and Tunerkit gives every app the same tidy channel list with a guide.
 
-> **Beta (0.5.4).** Tested in Docker on Debian 13 and TrueNAS with Plex (as a tuner and through the Plex share) and Jellyfin 12.4, with an HDHomeRun CONNECT DUO's Freeview channel list, and with an Xtream Codes login's catalogue of about 19,000 films and 4,000 series. Please report anything that goes wrong.
+> **Beta (0.5.5).** Tested in Docker on Debian 13 and TrueNAS with Plex (as a tuner and through the Plex share) and Jellyfin 12.4, with an HDHomeRun CONNECT DUO on UK Freeview, and with an Xtream Codes login's catalogue of about 19,000 films and 4,000 series. Please report anything that goes wrong.
 
 ## What it does
 
@@ -51,7 +51,7 @@ It isn't a source of channels. You bring your own: an HDHomeRun or other network
 |---|---|
 | <img src="assets/screenshot-watch.png" width="440" alt="Watching a channel"> | <img src="assets/screenshot-servers.png" width="440" alt="A server's tuner and guide addresses"> |
 
-The TV guide shows UK Freeview from an HDHomeRun on an aerial, with the channel names tidied by hand. The other screenshots use Blender's free open movies (CC-BY) as demo channels. Tunerkit comes with no channels; channel names and logos belong to their owners.
+The TV guide shows UK Freeview from an HDHomeRun on an aerial (one channel name shortened). The other screenshots use Blender's free open movies (CC-BY) as demo channels. Tunerkit comes with no channels; channel names and logos belong to their owners.
 
 ## Install (Docker Compose)
 

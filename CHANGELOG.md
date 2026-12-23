@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.5 (beta)
+- HDHomeRun channels find their TV guide. The box writes the number in front of each name ("1 BBC ONE"), so names didn't match a guide. Tunerkit now takes the number off the name and keeps it as the channel number. Channels you already have are corrected at the next refresh of the source; names you chose yourself stay as they are.
+- New HDHomeRun sources: a channel's SD and HD versions with the same name become one channel, with the second as its backup, as with any other playlist. Channels you already have aren't merged.
+- Names that differ only by spaces match the guide: 5USA and 5 USA, More 4 and More4, That's TV and Thats TV. Freeview's "5" finds Channel 5.
+
 ## 0.5.4 (beta)
 - Saving a past show, or booking a show that's already on, starts straight away instead of at the recorder's next check (up to 10 seconds later).
 

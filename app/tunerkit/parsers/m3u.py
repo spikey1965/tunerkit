@@ -40,6 +40,9 @@ def parse(lines):
                 "chno": attrs.get("tvg-chno") or attrs.get("channel-number", ""),
                 "_attrs": attrs,
             }
+            # an HDHomeRun writes the number in front of the name ("101 BBC ONE HD"), so no guide matched it. "4 Music" keeps its 4.
+            if info["tvg_name"] and info["name"] == f"{attrs.get('channel-number', '')} {info['tvg_name']}":
+                info["listed"], info["name"] = info["name"], info["tvg_name"]
             group = ""
             opts = {}
         elif line.startswith("#EXTGRP:"):
@@ -71,7 +74,7 @@ def with_ext_ids(entries):
     """Give each entry a stable id that survives credential/URL changes: name|group|tvg-id (+#n for repeats)."""
     seen = {}
     for e in entries:
-        base = f"{e['name']}|{e['group']}|{e['tvg_id']}"
+        base = f"{e.get('listed') or e['name']}|{e['group']}|{e['tvg_id']}"
         n = seen.get(base, 0)
         seen[base] = n + 1
         e["ext_id"] = base if n == 0 else f"{base}#{n}"

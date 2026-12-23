@@ -43,6 +43,14 @@ def id_key(tvg_id: str) -> str:
     return (tvg_id or "").strip().lower()
 
 
+def tight(k):
+    """A key without its spaces, for names written apart in one place and together in the other: '5USA' and '5 USA', 'More 4' and
+    'More4', "That's TV" and 'Thats TV'. Freeview calls Channel 5 just '5', and guides shorten South to Sth."""
+    k = re.sub(r"\bsth\b", "south", k)
+    k = re.sub(r"^5(?= ?\+1$|$)", "channel 5", k)
+    return k.replace(" ", "")
+
+
 def numbers(k):
     """The numbers in a key ('sports 2', 'bbc one +1' -> ('+1',)). Names that differ only by a number are
     different channels, so fuzzy matching only compares keys with the same numbers."""
