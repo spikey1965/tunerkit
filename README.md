@@ -4,7 +4,7 @@
 
 [![Build image](https://github.com/spikey1965/tunerkit/actions/workflows/docker.yml/badge.svg?branch=main)](https://github.com/spikey1965/tunerkit/actions/workflows/docker.yml) [![Release](https://img.shields.io/github/v/release/spikey1965/tunerkit?include_prereleases)](https://github.com/spikey1965/tunerkit/releases) [![Docker image](https://img.shields.io/badge/ghcr.io-tunerkit-2496ED?logo=docker&logoColor=white)](https://github.com/spikey1965/tunerkit/pkgs/container/tunerkit) [![Licence: AGPL-3.0](https://img.shields.io/github/license/spikey1965/tunerkit)](https://github.com/spikey1965/tunerkit/blob/main/LICENSE) [![Stars](https://img.shields.io/github/stars/spikey1965/tunerkit?style=flat)](https://github.com/spikey1965/tunerkit/stargazers) [![Setup guide](https://img.shields.io/badge/guide-mymediabuild.uk-2bc6b4)](https://mymediabuild.uk/tunerkit-live-tv-docker/) [![Features](https://img.shields.io/badge/features-with%20screenshots-2bc6b4)](https://mymediabuild.uk/tunerkit-features/) [![Demo](https://img.shields.io/badge/demo-try%20it-2bc6b4)](https://mymediabuild.uk/tunerkit-demo/) [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/bobgreggr)
 
-<p align="center"><img src="assets/screenshot-guide.png" alt="Tunerkit's TV guide" width="900"></p>
+<p align="center"><img src="assets/screenshot-guide.png" alt="Tunerkit's TV guide with UK Freeview channels" width="900"></p>
 
 Tunerkit sits between your TV sources and everything that plays them. Add an HDHomeRun tuner or an M3U playlist once, choose the channels, and Tunerkit gives every app the same tidy channel list with a guide.
 
@@ -51,7 +51,7 @@ It isn't a source of channels. You bring your own: an HDHomeRun or other network
 |---|---|
 | <img src="assets/screenshot-watch.png" width="440" alt="Watching a channel"> | <img src="assets/screenshot-servers.png" width="440" alt="A server's tuner and guide addresses"> |
 
-The screenshots use Blender's free open movies (CC-BY) as demo channels.
+The TV guide shows UK Freeview from an HDHomeRun on an aerial, with the channel names tidied by hand. The other screenshots use Blender's free open movies (CC-BY) as demo channels. Tunerkit comes with no channels; channel names and logos belong to their owners.
 
 ## Install (Docker Compose)
 
